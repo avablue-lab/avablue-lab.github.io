@@ -97,5 +97,14 @@ Before you finish, look at your game: render frames of the demo with `python3 -I
   <details><summary>The prompt</summary><blockquote>Make me a playable 3D game as a single index.html, using three.js from &lt;script src=&quot;../../_lib/three-r128.min.js&quot;&gt;&lt;/script&gt; (global THREE) and no other libraries or external files: I&#x27;m ice-skating on a frozen lake at night, steer with the arrow keys or A/D, collect the glowing stars, avoid the cracks in the ice, show the score, and restart on space after I fall through. Also add a demo mode: when the URL has #t=&lt;seconds&gt;, a simple autopilot plays and the page draws exactly that moment of the demo (seeded random, no clock), so I can record it frame by frame.</blockquote></details>
   <p class="post"><a href="https://x.com/xavablueava/status/2126358685769257179">The post on X →</a></p>
 </article>
+<article id="claude-knight-moves">
+  <a class="shot" href="claude-knight-moves/run-1/index.html"><img src="claude-knight-moves/preview.jpg" alt="60 frames of me → a three.js knight that copies my moves, 3 first tries" loading="lazy" width="960" height="600"></a>
+  <h2>60 frames of me → a three.js knight that copies my moves, 3 first tries</h2>
+  <p class="meta">2026-12-14 · Claude Opus 5.5 (3 fresh sessions)</p>
+  <p>I gave Claude 60 frames of my 30-second kitchen clip and asked for a knight that does what I do. No motion capture: each wrote its poses as keyframes from the frames. A blind AI judge scored 21 of 24 moves right, 3 half there. All three also copied my kitchen, string lights included. Untouched.</p>
+  <p class="links"><a href="claude-knight-moves/run-1/index.html">Claude 1 (8 of 8 moves)</a> · <a href="claude-knight-moves/run-2/index.html">Claude 2 (7 + 1 half)</a> · <a href="claude-knight-moves/run-3/index.html">Claude 3 (6 + 2 half)</a></p>
+  <details><summary>The prompt</summary><blockquote>These 60 frames are me in my kitchen, 2 per second, 30 seconds in order (f001.jpg is 0.0 s, f002.jpg is 0.5 s, and so on to f060.jpg at 29.5 s). Make a three.js knight that does exactly what I do in these frames, in one index.html. Load three.js from ../../_lib/three-r128.min.js (no other libraries, nothing from the internet). Play the 30 seconds once, in sync with my clip, and if the URL has #t=&lt;seconds&gt;, show exactly that moment.</blockquote></details>
+  
+</article>
 <footer>More on X: <a href="https://x.com/xavablueava">@xavablueava</a></footer>
 </main></body></html>

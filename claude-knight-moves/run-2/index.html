@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Knight in the Kitchen</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #1a120c; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<script src="../../_lib/three-r128.min.js"></script>
+<script>
+(function () {
+  "use strict";
+  var DURATION = 30;
+
+  // ---------- renderer / scene / camera ----------
+  var renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  document.body.appendChild(renderer.domElement);
+
+  var scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x2a1f18);
+
+  var camera = new THREE.PerspectiveCamera(34, window.innerWidth / window.innerHeight, 0.05, 50);
+  camera.position.set(0, 1.5, 3.5);
+  camera.lookAt(0, 1.2, 0);
+
+  window.addEventListener("resize", function () {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  // ---------- lights ----------
+  scene.add(new THREE.AmbientLight(0xffe6cc, 0.45));
+  scene.add(new THREE.HemisphereLight(0xfff1dd, 0x3a2a1e, 0.55));
+  var key = new THREE.DirectionalLight(0xffe0b8, 0.95);
+  key.position.set(1.5, 3.5, 4);
+  scene.add(key);
+  var fill = new THREE.DirectionalLight(0xffc890, 0.4);
+  fill.position.set(-3, 2, 1);
+  scene.add(fill);
+  var rim = new THREE.PointLight(0xffb070, 0.8, 8);
+  rim.position.set(-1.6, 2.0, -1.8);
+  scene.add(rim);
+
+  // ---------- materials ----------
+  function std(c, r, m, extra) {
+    var o = { color: c, roughness: r === undefined ? 0.6 : r, metalness: m || 0 };
+    if (extra) for (var k in extra) o[k] = extra[k];
+    return new THREE.MeshStandardMaterial(o);
+  }
+  var steel = std(0xc3c9d2, 0.32, 0.55);
+  var darkSteel = std(0x7c838d, 0.4, 0.5);
+  var tabard = std(0xc4561c, 0.85, 0);
+  var tabardDark = std(0x9e4414, 0.85, 0);
+  var denim = std(0x2e4466, 0.8, 0);
+  var skin = std(0xf0c7a6, 0.7, 0);
+  var dark = std(0x1d1410, 0.6, 0);
+  var lip = std(0x5a1a1a, 0.6, 0);
+  var white = std(0xf7f4ee, 0.5, 0);
+  var hair = std(0xf1ece0, 0.55, 0);
+  var wood = std(0xd9a66b, 0.55, 0);
+  var counterMat = std(0xf2eee8, 0.35, 0);
+  var cabinetMat = std(0xe9e4dc, 0.6, 0);
+  var wallMat = std(0xd8cfc3, 0.9, 0);
+  var floorMat = std(0x8c6c50, 0.8, 0);
+  var pumpkinMat = std(0xe0761e, 0.6, 0);
+  var stemMat = std(0x5a6b2a, 0.7, 0);
+  var crustMat = std(0xd9a15a, 0.7, 0);
+  var fillingMat = std(0xc8691c, 0.5, 0);
+  var glassMat = std(0xe8f0f0, 0.1, 0, { transparent: true, opacity: 0.35 });
+  var nightMat = std(0x0d1422, 0.9, 0);
+  var bulbMat = new THREE.MeshBasicMaterial({ color: 0xffe2a0 });
+
+  function mesh(g, m, x, y, z, parent) {
+    var o = new THREE.Mesh(g, m);
+    o.position.set(x || 0, y || 0, z || 0);
+    (parent || scene).add(o);
+    return o;
+  }
+
+  // ---------- kitchen ----------
+  var floor = mesh(new THREE.PlaneGeometry(14, 14), floorMat, 0, 0, 0);
+  floor.rotation.x = -Math.PI / 2;
+  mesh(new THREE.PlaneGeometry(14, 6), wallMat, 0, 3, -2.6);
+
+  // window (viewer left, behind)
+  mesh(new THREE.BoxGeometry(1.7, 1.6, 0.05), white, -1.55, 1.9, -2.57);
+  mesh(new THREE.BoxGeometry(1.5, 1.4, 0.06), nightMat, -1.55, 1.9, -2.55);
+  mesh(new THREE.BoxGeometry(0.05, 1.4, 0.08), white, -1.55, 1.9, -2.53);
+  mesh(new THREE.BoxGeometry(1.5, 0.05, 0.08), white, -1.55, 1.9, -2.53);
+  var bulbG = new THREE.SphereGeometry(0.025, 8, 6);
+  for (var i = 0; i < 9; i++) {
+    mesh(bulbG, bulbMat, -2.3 + i * 0.19, 2.62 - Math.sin(i / 8 * Math.PI) * 0.06, -2.5);
+  }
+  for (i = 0; i < 7; i++) mesh(bulbG, bulbMat, -0.75, 2.5 - i * 0.18, -2.5);
+  // sink counter under window
+  mesh(new THREE.BoxGeometry(2.6, 0.92, 0.6), cabinetMat, -1.5, 0.46, -2.28);
+  mesh(new THREE.BoxGeometry(2.7, 0.04, 0.64), counterMat, -1.5, 0.94, -2.28);
+  // range hood + stove on right
+  mesh(new THREE.BoxGeometry(1.0, 0.25, 0.5), darkSteel, 1.6, 2.4, -2.35);
+  mesh(new THREE.BoxGeometry(1.0, 0.92, 0.6), darkSteel, 1.6, 0.46, -2.28);
+  mesh(new THREE.BoxGeometry(1.4, 1.1, 0.35), cabinetMat, 0.3, 2.6, -2.42);
+
+  // island counter in front of the knight
+  mesh(new THREE.BoxGeometry(2.6, 0.88, 0.86), cabinetMat, 0, 0.44, 0.76);
+  mesh(new THREE.BoxGeometry(2.7, 0.04, 0.94), counterMat, 0, 0.9, 0.76);
+  var TOP = 0.92;
+
+  // pie
+  var pie = new THREE.Group(); pie.position.set(-0.42, TOP, 0.88); scene.add(pie);
+  mesh(new THREE.CylinderGeometry(0.21, 0.17, 0.06, 32), glassMat, 0, 0.03, 0, pie);
+  mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.045, 32), fillingMat, 0, 0.03, 0, pie);
+  var crust = mesh(new THREE.TorusGeometry(0.19, 0.02, 8, 32), crustMat, 0, 0.06, 0, pie);
+  crust.rotation.x = Math.PI / 2;
+  // chestnut bowl
+  mesh(new THREE.CylinderGeometry(0.13, 0.09, 0.035, 20), white, -1.0, TOP + 0.018, 0.62);
+  var nutG = new THREE.SphereGeometry(0.025, 8, 6);
+  for (i = 0; i < 7; i++) mesh(nutG, std(0x4a2516, 0.5, 0), -1.0 + Math.cos(i) * 0.06, TOP + 0.05, 0.62 + Math.sin(i) * 0.05);
+  // pumpkins
+  function pumpkin(x, z, s) {
+    var p = mesh(new THREE.SphereGeometry(0.1, 16, 12), pumpkinMat, x, TOP + 0.08 * s, z);
+    p.scale.set(s, s * 0.8, s);
+    mesh(new THREE.CylinderGeometry(0.012, 0.015, 0.05, 6), stemMat, x, TOP + 0.16 * s + 0.01, z);
+  }
+  pumpkin(-1.1, 1.08, 0.8);
+  pumpkin(0.75, 1.1, 1.2);
+
+  // ---------- rolling pin ----------
+  var pin = new THREE.Group(); scene.add(pin);
+  var barrel = mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.5, 20), wood, 0, 0, 0, pin);
+  barrel.rotation.z = Math.PI / 2;
+  var h1 = mesh(new THREE.CylinderGeometry(0.017, 0.02, 0.11, 10), wood, -0.305, 0, 0, pin);
+  h1.rotation.z = Math.PI / 2;
+  var h2 = mesh(new THREE.CylinderGeometry(0.017, 0.02, 0.11, 10), wood, 0.305, 0, 0, pin);
+  h2.rotation.z = Math.PI / 2;
+  var PIN_REST_POS = new THREE.Vector3(0.09, TOP + 0.036, 0.42);
+  var PIN_REST_Q = new THREE.Quaternion();
+
+  // ---------- knight ----------
+  var body = new THREE.Group(); scene.add(body);
+  // legs
+  [-1, 1].forEach(function (s) {
+    mesh(new THREE.CylinderGeometry(0.075, 0.06, 0.5, 12), denim, s * 0.1, 0.75, 0, body);
+    mesh(new THREE.CylinderGeometry(0.06, 0.055, 0.45, 12), steel, s * 0.1, 0.28, 0, body);
+    mesh(new THREE.SphereGeometry(0.065, 12, 8), steel, s * 0.1, 0.5, 0.02, body);
+    mesh(new THREE.BoxGeometry(0.11, 0.07, 0.24), darkSteel, s * 0.1, 0.035, 0.05, body);
+  });
+  // skirt of tabard
+  mesh(new THREE.CylinderGeometry(0.19, 0.23, 0.3, 20), tabardDark, 0, 0.88, 0, body);
+
+  var torso = new THREE.Group(); torso.position.set(0, 1.0, 0); body.add(torso);
+  var chest = mesh(new THREE.CylinderGeometry(0.22, 0.18, 0.46, 20), tabard, 0, 0.23, 0, torso);
+  chest.scale.set(1, 1, 0.75);
+  var plate = mesh(new THREE.SphereGeometry(0.2, 20, 14, 0, Math.PI * 2, 0, Math.PI / 2), steel, 0, 0.3, 0.02, torso);
+  plate.scale.set(1.0, 0.75, 0.72); plate.rotation.x = Math.PI / 2;
+  var belt = mesh(new THREE.TorusGeometry(0.185, 0.018, 8, 24), darkSteel, 0, 0.03, 0, torso);
+  belt.rotation.x = Math.PI / 2; belt.scale.set(1, 0.78, 1);
+  mesh(new THREE.CylinderGeometry(0.08, 0.12, 0.1, 16), steel, 0, 0.5, 0, torso); // gorget
+  var SHOULDER_L = new THREE.Vector3(0.2, 0.42, 0), SHOULDER_R = new THREE.Vector3(-0.2, 0.42, 0);
+  [-1, 1].forEach(function (s) {
+    var p = mesh(new THREE.SphereGeometry(0.09, 14, 10), steel, s * 0.21, 0.44, 0, torso);
+    p.scale.set(1.15, 0.8, 1.0);
+  });
+
+  var head = new THREE.Group(); head.position.set(0, 0.66, 0); head.rotation.order = "YXZ"; torso.add(head);
+  mesh(new THREE.SphereGeometry(0.11, 20, 16), skin, 0, -0.01, 0.005, head);
+  var helm = mesh(new THREE.SphereGeometry(0.128, 24, 18, Math.PI / 2 + 0.75, Math.PI * 2 - 1.5, 0, Math.PI * 0.82),
+    steel, 0, 0, 0, head);
+  helm.material = steel.clone(); helm.material.side = THREE.DoubleSide;
+  mesh(new THREE.BoxGeometry(0.02, 0.05, 0.22), darkSteel, 0, 0.135, -0.01, head); // crest
+  // brow band of helmet
+  var band = mesh(new THREE.TorusGeometry(0.128, 0.008, 6, 30, Math.PI * 2), darkSteel, 0, 0.055, 0, head);
+  band.rotation.x = Math.PI / 2;
+  // long white plume / hair
+  for (i = 0; i < 9; i++) {
+    var a = -0.5 + i / 8;
+    var st = mesh(new THREE.BoxGeometry(0.035, 0.62, 0.02), hair, Math.sin(a) * 0.1, -0.2, -0.09 - Math.cos(a) * 0.03, head);
+    st.rotation.x = -0.12;
+  }
+  [-1, 1].forEach(function (s) {
+    for (var j = 0; j < 3; j++) {
+      var lk = mesh(new THREE.BoxGeometry(0.022, 0.55, 0.02), hair, s * (0.115 + j * 0.012), -0.27, 0.0 + j * 0.01, head);
+      lk.rotation.z = s * 0.06;
+    }
+  });
+  // face
+  var eyes = [], brows = [];
+  [-1, 1].forEach(function (s) {
+    var e = mesh(new THREE.SphereGeometry(0.012, 10, 8), dark, s * 0.038, 0.012, 0.102, head);
+    e.scale.z = 0.5; eyes.push(e);
+    var b = mesh(new THREE.BoxGeometry(0.034, 0.007, 0.008), std(0x6b5a48, 0.8, 0), s * 0.04, 0.042, 0.104, head);
+    b.rotation.z = s * -0.12; brows.push(b);
+  });
+  var mouthG = new THREE.Group(); mouthG.position.set(0, -0.045, 0.1); head.add(mouthG);
+  var smileM = mesh(new THREE.TorusGeometry(0.024, 0.0045, 6, 14, Math.PI), lip, 0, 0.012, 0, mouthG);
+  smileM.rotation.z = Math.PI;
+  var openM = mesh(new THREE.CircleGeometry(0.026, 20), lip, 0, 0, 0.004, mouthG);
+  var teeth = mesh(new THREE.BoxGeometry(0.036, 0.008, 0.004), white, 0, 0.008, 0.007, mouthG);
+
+  // arms (world-space segments placed each frame)
+  var UPPER = 0.34, FORE = 0.33;
+  function makeArm() {
+    return {
+      upper: mesh(new THREE.CylinderGeometry(0.052, 0.045, 1, 12), tabard),
+      fore: mesh(new THREE.CylinderGeometry(0.045, 0.04, 1, 12), steel),
+      elbow: mesh(new THREE.SphereGeometry(0.055, 12, 8), steel),
+      cuff: mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.06, 12), darkSteel),
+      hand: mesh(new THREE.BoxGeometry(0.075, 0.11, 0.045), steel)
+    };
+  }
+  var armL = makeArm(), armR = makeArm();
+  var UPV = new THREE.Vector3(0, 1, 0);
+  function placeSeg(m, A, B) {
+    var v = new THREE.Vector3().subVectors(B, A); var L = v.length();
+    m.position.copy(A).add(B).multiplyScalar(0.5);
+    m.quaternion.setFromUnitVectors(UPV, v.normalize());
+    m.scale.set(1, L, 1);
+  }
+  function solveIK(S, T, pole, E, H) {
+    var dir = new THREE.Vector3().subVectors(T, S); var d = dir.length();
+    if (d < 1e-5) dir.set(0, -1, 0); else dir.divideScalar(d);
+    d = Math.min(Math.max(d, 0.1), UPPER + FORE - 0.002);
+    var x = (UPPER * UPPER - FORE * FORE + d * d) / (2 * d);
+    var h = Math.sqrt(Math.max(0, UPPER * UPPER - x * x));
+    var p = pole.clone().addScaledVector(dir, -pole.dot(dir));
+    if (p.lengthSq() < 1e-8) p.set(0, -1, 0);
+    p.normalize();
+    E.copy(S).addScaledVector(dir, x).addScaledVector(p, h);
+    H.copy(S).addScaledVector(dir, d);
+  }
+  function poseArm(arm, S, T, poleLocal) {
+    var tq = new THREE.Quaternion(); torso.getWorldQuaternion(tq);
+    var pole = new THREE.Vector3().fromArray(poleLocal).normalize().applyQuaternion(tq);
+    var E = new THREE.Vector3(), H = new THREE.Vector3();
+    solveIK(S, T, pole, E, H);
+    placeSeg(arm.upper, S, E);
+    placeSeg(arm.fore, E, H);
+    arm.elbow.position.copy(E);
+    var fd = new THREE.Vector3().subVectors(H, E).normalize();
+    arm.cuff.position.copy(H).addScaledVector(fd, -0.03);
+    arm.cuff.quaternion.setFromUnitVectors(UPV, fd);
+    arm.hand.position.copy(H).addScaledVector(fd, 0.035);
+    arm.hand.quaternion.setFromUnitVectors(UPV, fd);
+    return H;
+  }
+
+  // ---------- choreography (taken from the 60 frames) ----------
+  // Knight faces +z (camera). R = knight's right hand (viewer left), L = knight's left (viewer right).
+  // Hand targets: [x,y,z] world, {b:[..]} body-local, {h:[..]} head-local.
+  var PR = [-0.14, TOP + 0.06, 0.42], PL = [0.32, TOP + 0.06, 0.42];   // hands on the pin
+  var CR = [-0.48, TOP + 0.015, 0.38], CL = [0.52, TOP + 0.015, 0.36]; // hands on counter
+  var DEF_RP = [-0.7, -0.45, -0.6], DEF_LP = [0.7, -0.45, -0.6];
+  var KEYS = [];
+  var cur = {
+    yaw: 0, hx: 0, lean: 0.04, side: 0, hYaw: 0, hPitch: 0, hRoll: 0.04,
+    eyes: 1, smile: 0.7, mouth: 0, pin: 0,
+    R: CR, L: CL, Rp: DEF_RP, Lp: DEF_LP
+  };
+  function K(t, o) {
+    var n = {}; for (var k in cur) n[k] = cur[k];
+    if (o) for (k in o) n[k] = o[k];
+    cur = n; KEYS.push({ t: t, p: n });
+  }
+  // 0.0-0.5 s: standing behind counter, hands on counter, smiling at camera
+  K(0.0); K(0.6);
+  // 1.0: closes eyes, soft head tilt
+  K(1.0, { eyes: 0.05, hPitch: 0.12, hRoll: 0.08, hYaw: -0.05 });
+  // 1.5: looks down, hands lift toward the rolling pin
+  K(1.5, { eyes: 0.35, hPitch: 0.38, hRoll: 0.05, hYaw: 0, lean: 0.1, R: [-0.3, 1.0, 0.44], L: [0.42, 1.0, 0.42] });
+  // 2.0-2.5: hands on the rolling pin
+  K(2.0, { hPitch: 0.42, R: PR, L: PL });
+  K(2.6);
+  // 3.0: lifts the pin
+  K(3.0, { pin: 1, lean: 0.06, hPitch: 0.4, R: [-0.2, 1.1, 0.36], L: [0.28, 1.02, 0.37] });
+  // 3.5-6.0: holds it diagonally, admiring it
+  K(3.5, { hPitch: 0.35, hYaw: -0.12, hRoll: 0.1, lean: 0.03, R: [-0.18, 1.26, 0.3], L: [0.16, 0.99, 0.32] });
+  K(4.5, { R: [-0.14, 1.29, 0.3], L: [0.14, 0.98, 0.32] });
+  K(5.5, { hYaw: -0.15, R: [-0.16, 1.27, 0.3], L: [0.14, 0.99, 0.32] });
+  K(6.0);
+  // 6.5-7.0: looks up at camera, still holding the pin
+  K(6.5, { hPitch: -0.02, hYaw: 0, hRoll: 0.12, eyes: 1, smile: 0.85 });
+  K(7.0);
+  // 7.5: lowers the pin
+  K(7.5, { hPitch: 0.4, eyes: 0.35, hRoll: 0.06, lean: 0.08, R: [-0.2, 1.03, 0.38], L: [0.3, 1.0, 0.4] });
+  // 8.0-8.5: pin back on the counter, hands on it, looking down
+  K(7.9, { pin: 0, hPitch: 0.42, R: PR, L: PL });
+  K(8.6);
+  // 9.0-9.5: looks up at camera
+  K(9.0, { hPitch: 0, hRoll: 0.08, eyes: 1, lean: 0.05 });
+  K(9.6);
+  // 10.0: eyes closed, chin up, content
+  K(10.0, { eyes: 0.05, hPitch: -0.12, hYaw: -0.1, hRoll: 0.1 });
+  // 10.5: turns head toward the window (viewer left)
+  K(10.5, { eyes: 1, hYaw: -1.25, hPitch: -0.02, hRoll: 0 });
+  // 11.0-12.0: body turns toward the window
+  K(11.0, { yaw: -0.7, hYaw: -0.75, R: [-0.25, 0.98, 0.45], L: [0.05, 0.98, 0.42] });
+  K(11.5, { yaw: -1.6, hYaw: -0.3, R: { b: [-0.25, 0.85, 0.1] }, L: [-0.1, 0.95, 0.36] });
+  K(12.0, { yaw: -2.2, hYaw: -0.15 });
+  // 12.5-15.0: back to camera, gazing out the window, one hand on counter
+  K(12.5, { yaw: -2.4, hYaw: -0.1, hPitch: -0.05, R: { b: [-0.24, 0.86, 0.08] }, L: [-0.12, TOP + 0.015, 0.34] });
+  K(15.0);
+  // 15.5-16.0: turns back, eyes closed, smiling
+  K(15.5, { yaw: -1.6, hYaw: -0.1, hPitch: -0.1, eyes: 0.05 });
+  K(16.0, { yaw: -0.6, hYaw: -0.25, hPitch: -0.15, eyes: 0.05, smile: 0.85, R: [-0.35, TOP + 0.015, 0.38], L: [0.1, TOP + 0.03, 0.38] });
+  // 16.5-17.5: facing camera, one hand on counter, other on the pin
+  K(16.5, { yaw: 0, hYaw: 0, hPitch: 0, hRoll: 0.04, eyes: 1, R: [-0.5, TOP + 0.015, 0.4], L: [0.14, TOP + 0.06, 0.42] });
+  K(17.5, { hRoll: 0.05 });
+  // 18.0: left hand rises
+  K(18.0, { R: [-0.55, TOP + 0.015, 0.36], L: [0.14, 1.3, 0.3], Lp: [1, -0.5, -0.2] });
+  // 18.5-21.0: tucks hair behind ear
+  K(18.5, { L: { h: [0.15, 0.02, 0.0] }, Lp: [0.7, -0.7, 0.15], hRoll: 0.05, smile: 0.85 });
+  K(21.0);
+  // 21.5: hand comes down from ear
+  K(21.5, { L: { h: [0.2, -0.1, 0.06] } });
+  // 22.0: open-palm gesture
+  K(22.0, { L: [0.3, 1.32, 0.34], Lp: [0.8, -0.6, -0.2], smile: 0.9 });
+  // 22.5-23.0: both hands out wide on the counter, leaning in
+  K(22.5, { R: [-0.6, TOP + 0.015, 0.42], L: [0.6, TOP + 0.015, 0.42], Lp: DEF_LP, lean: 0.14 });
+  K(23.0, { lean: 0.16, smile: 1 });
+  // 23.5-27.0: bursts out laughing
+  K(23.5, { mouth: 0.35, eyes: 0.9 });
+  K(24.0, { mouth: 1, eyes: 0.6, hPitch: -0.08, lean: 0.18 });
+  K(24.5, { mouth: 1, eyes: 0.5, hPitch: -0.05, side: 0.03 });
+  K(25.0, { mouth: 0.95, eyes: 0.45, side: 0.1, hx: -0.06, hRoll: 0.12, hPitch: 0.05, lean: 0.24 });
+  K(26.5);
+  K(27.0, { mouth: 0.8, side: 0.05, hx: -0.03, hRoll: 0.1 });
+  // 27.5-29.5: settles into a big smile
+  K(27.5, { mouth: 0.45, eyes: 0.8, side: 0, hx: 0, hRoll: 0.06, lean: 0.18, hPitch: 0 });
+  K(28.0, { mouth: 0.3, hRoll: 0.12, hYaw: -0.05 });
+  K(30.0);
+
+  var SCALARS = ["yaw", "hx", "lean", "side", "hYaw", "hPitch", "hRoll", "eyes", "smile", "mouth", "pin"];
+  function ease(u) { return u * u * (3 - 2 * u); }
+  function lerp(a, b, u) { return a + (b - a) * u; }
+  function lerpArr(a, b, u) { return [lerp(a[0], b[0], u), lerp(a[1], b[1], u), lerp(a[2], b[2], u)]; }
+  function resolve(spec) {
+    if (Array.isArray(spec)) return new THREE.Vector3().fromArray(spec);
+    if (spec.b) return body.localToWorld(new THREE.Vector3().fromArray(spec.b));
+    return head.localToWorld(new THREE.Vector3().fromArray(spec.h));
+  }
+
+  function poseAt(t) {
+    t = Math.max(0, Math.min(DURATION, t));
+    var i = 0;
+    while (i < KEYS.length - 2 && KEYS[i + 1].t <= t) i++;
+    var A = KEYS[i].p, B = KEYS[i + 1].p;
+    var span = KEYS[i + 1].t - KEYS[i].t;
+    var u = span > 0 ? ease(Math.max(0, Math.min(1, (t - KEYS[i].t) / span))) : 1;
+    var s = {};
+    SCALARS.forEach(function (k) { s[k] = lerp(A[k], B[k], u); });
+
+    // laughter shake
+    var laugh = Math.max(0, (s.mouth - 0.6) / 0.4);
+    var shake = Math.sin(t * Math.PI * 2 * 4.5) * 0.025 * laugh;
+
+    body.position.x = s.hx;
+    body.rotation.y = s.yaw;
+    torso.rotation.set(s.lean + shake, 0, s.side);
+    head.rotation.set(s.hPitch - shake * 1.5, s.hYaw, s.hRoll);
+
+    // face
+    var ey = Math.max(0.08, s.eyes);
+    eyes.forEach(function (e) { e.scale.set(1, ey, 0.5); });
+    brows.forEach(function (b, k) { b.position.y = 0.042 + 0.006 * (1 - s.eyes) * -0.5 + 0.004 * laugh; });
+    smileM.scale.set(0.8 + 0.5 * s.smile, 0.6 + 0.8 * s.smile, 1);
+    smileM.visible = s.mouth < 0.25;
+    openM.visible = teeth.visible = s.mouth >= 0.25;
+    openM.scale.set(1 + 0.3 * s.mouth, 0.25 + 0.75 * s.mouth, 1);
+    teeth.scale.set(1 + 0.3 * s.mouth, 1, 1);
+    teeth.position.y = 0.006 + 0.012 * s.mouth;
+
+    scene.updateMatrixWorld(true);
+
+    // hands
+    var tR = resolve(A.R).lerp(resolve(B.R), u);
+    var tL = resolve(A.L).lerp(resolve(B.L), u);
+    var rp = lerpArr(A.Rp, B.Rp, u), lp = lerpArr(A.Lp, B.Lp, u);
+    var sR = torso.localToWorld(SHOULDER_R.clone());
+    var sL = torso.localToWorld(SHOULDER_L.clone());
+    var hR = poseArm(armR, sR, tR, rp);
+    var hL = poseArm(armL, sL, tL, lp);
+
+    // rolling pin: rests on counter or is carried between the hands
+    var w = Math.max(0, Math.min(1, s.pin));
+    var heldPos = hR.clone().add(hL).multiplyScalar(0.5);
+    var axis = new THREE.Vector3().subVectors(hL, hR).normalize();
+    var heldQ = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), axis);
+    pin.position.copy(PIN_REST_POS).lerp(heldPos, w);
+    pin.quaternion.copy(PIN_REST_Q).slerp(heldQ, w);
+  }
+
+  // ---------- timing ----------
+  function hashTime() {
+    var m = /(?:^|[#&])t=([0-9]*\.?[0-9]+)/.exec(window.location.hash || "");
+    return m ? parseFloat(m[1]) : null;
+  }
+  var fixedT = hashTime();
+  var startMs = null;
+  window.addEventListener("hashchange", function () {
+    fixedT = hashTime();
+    if (fixedT === null) startMs = null;
+    render();
+  });
+
+  function currentTime() {
+    if (fixedT !== null) return Math.max(0, Math.min(DURATION, fixedT));
+    if (startMs === null) startMs = performance.now();
+    return Math.min(DURATION, (performance.now() - startMs) / 1000);
+  }
+
+  function render() {
+    poseAt(currentTime());
+    renderer.render(scene, camera);
+  }
+
+  function loop() {
+    render();
+    requestAnimationFrame(loop);
+  }
+  poseAt(fixedT !== null ? fixedT : 0);
+  loop();
+})();
+</script>
+</body>
+</html>

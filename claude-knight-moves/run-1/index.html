@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Knight in the Kitchen</title>
+<style>
+  html,body{margin:0;height:100%;background:#120d0a;overflow:hidden;font-family:system-ui,sans-serif}
+  canvas{display:block}
+  #tc{position:fixed;left:12px;bottom:10px;color:#f3d9b8;font-size:13px;opacity:.75;letter-spacing:.05em}
+</style>
+</head>
+<body>
+<div id="tc">0.00 s</div>
+<script src="../../_lib/three-r128.min.js"></script>
+<script>
+(function(){
+const DUR = 30;
+
+/* ---------- renderer / scene / camera ---------- */
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputEncoding = THREE.sRGBEncoding;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x2a2019);
+scene.fog = new THREE.Fog(0x2a2019, 6, 14);
+
+const camera = new THREE.PerspectiveCamera(38, innerWidth/innerHeight, 0.05, 50);
+camera.position.set(0.0, 1.6, 3.0);
+camera.lookAt(0, 1.18, 0);
+addEventListener('resize', ()=>{
+  camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+/* ---------- lights ---------- */
+scene.add(new THREE.AmbientLight(0xffe6cc, 0.35));
+scene.add(new THREE.HemisphereLight(0xfff1e0, 0x3a2a20, 0.45));
+const key = new THREE.DirectionalLight(0xfff0dc, 0.95);
+key.position.set(1.6, 3.4, 3.0);
+key.castShadow = true;
+key.shadow.mapSize.set(2048,2048);
+key.shadow.camera.left=-2.5; key.shadow.camera.right=2.5;
+key.shadow.camera.top=3; key.shadow.camera.bottom=-1;
+key.shadow.bias = -0.0005;
+scene.add(key);
+const warm = new THREE.PointLight(0xffa850, 0.9, 6);
+warm.position.set(-1.4, 2.0, -1.0);
+scene.add(warm);
+const fill = new THREE.PointLight(0xffd2a0, 0.35, 6);
+fill.position.set(1.8, 1.6, 1.2);
+scene.add(fill);
+
+/* ---------- helpers ---------- */
+function M(color, opts){ return new THREE.MeshStandardMaterial(Object.assign({color:color, roughness:0.6, metalness:0.0}, opts||{})); }
+function mesh(geo, mat, x, y, z, parent){
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x||0, y||0, z||0);
+  m.castShadow = true; m.receiveShadow = true;
+  if(parent) parent.add(m);
+  return m;
+}
+const box = (w,h,d)=>new THREE.BoxGeometry(w,h,d);
+const cyl = (rt,rb,h,s)=>new THREE.CylinderGeometry(rt,rb,h,s||20);
+const sph = (r,a,b)=>new THREE.SphereGeometry(r,a||20,b||14);
+
+/* ---------- kitchen ---------- */
+const white = M(0xece6dd, {roughness:0.5});
+const marble = M(0xf4f1ec, {roughness:0.25});
+const darkSteel = M(0x3a3c40, {metalness:0.7, roughness:0.4});
+const brushed = M(0xb9bcc0, {metalness:0.8, roughness:0.35});
+
+// floor + walls
+const floor = mesh(new THREE.PlaneGeometry(14,14), M(0x6b5544,{roughness:0.8}), 0,0,0, scene);
+floor.rotation.x = -Math.PI/2;
+mesh(box(10,4,0.1), M(0xe9e2d8,{roughness:0.9}), 0,2,-1.75, scene);
+mesh(box(0.1,4,6), M(0xe5ddd2,{roughness:0.9}), -3.2,2,0.5, scene);
+
+// back counter
+mesh(box(6.2,0.88,0.6), white, 0,0.44,-1.4, scene);
+mesh(box(6.3,0.05,0.64), marble, 0,0.905,-1.4, scene);
+
+// window (image left)
+const win = new THREE.Group(); win.position.set(-1.45,1.75,-1.68); scene.add(win);
+mesh(box(1.25,1.35,0.02), M(0x0d1626,{emissive:0x0a1324, emissiveIntensity:0.6, roughness:0.15}), 0,0,0, win);
+const frameM = M(0xf2efe9);
+mesh(box(1.35,0.06,0.08), frameM, 0, 0.7,0.03, win);
+mesh(box(1.35,0.06,0.08), frameM, 0,-0.7,0.03, win);
+mesh(box(0.06,1.45,0.08), frameM,-0.65,0,0.03, win);
+mesh(box(0.06,1.45,0.08), frameM, 0.65,0,0.03, win);
+mesh(box(0.04,1.4,0.06), frameM, 0,0,0.03, win);
+mesh(box(1.3,0.04,0.06), frameM, 0,0.02,0.03, win);
+mesh(box(1.45,0.05,0.22), frameM, 0,-0.74,0.1, win);
+// fairy lights
+const bulbM = new THREE.MeshBasicMaterial({color:0xffd98a});
+for(let i=0;i<9;i++){ mesh(sph(0.018,8,6), bulbM, -0.6+i*0.15, 0.66-Math.sin(i*0.9)*0.03, 0.09, win); }
+for(let i=0;i<7;i++){ mesh(sph(0.018,8,6), bulbM, 0.6, 0.5-i*0.17, 0.09, win); }
+for(let i=0;i<3;i++){ mesh(sph(0.016,8,6), bulbM, -0.45+i*0.45, -0.7, 0.15, win); }
+// sink + faucet
+mesh(box(0.7,0.04,0.4), M(0xd8d8d8,{metalness:0.5,roughness:0.3}), -1.45,0.935,-1.4, scene);
+const fau = mesh(cyl(0.015,0.015,0.32,10), brushed, -1.45,1.08,-1.58, scene);
+mesh(cyl(0.012,0.012,0.16,10), brushed, -1.45,1.23,-1.51, scene).rotation.x = Math.PI/2;
+// plants
+function plant(x,z){
+  mesh(cyl(0.07,0.055,0.12), M(0xd8c3a0), x,1.06,z, scene);
+  const leafM = M(0x4c6b2f,{roughness:0.8});
+  for(let i=0;i<7;i++){ const l=mesh(sph(0.05,8,6), leafM, x+Math.cos(i)*0.05,1.16+(i%3)*0.03,z+Math.sin(i)*0.04, scene); l.scale.set(1,0.6,1); }
+}
+plant(-1.0,-1.55); plant(-1.95,-1.55);
+// cutting board + small pumpkin by window
+mesh(box(0.3,0.02,0.18), M(0xb78553), -0.85,0.94,-1.35, scene);
+// cabinets (image right)
+mesh(box(1.8,0.9,0.4), white, 1.6,2.3,-1.52, scene);
+mesh(box(0.02,0.86,0.02), M(0xcfc8be), 1.6,2.3,-1.31, scene);
+// range hood
+mesh(box(0.9,0.12,0.5), brushed, 1.55,1.75,-1.45, scene);
+mesh(cyl(0.18,0.3,0.4,4), brushed, 1.55,1.98,-1.5, scene).rotation.y = Math.PI/4;
+// stove
+mesh(box(0.8,0.04,0.55), darkSteel, 1.55,0.93,-1.4, scene);
+mesh(box(0.8,0.6,0.02), M(0x2a2a2c,{metalness:0.6,roughness:0.3}), 1.55,0.45,-1.09, scene);
+for(let i=0;i<4;i++){ const k=mesh(cyl(0.025,0.025,0.03,12), brushed, 1.25+i*0.2,0.82,-1.08, scene); k.rotation.x=Math.PI/2; }
+mesh(cyl(0.11,0.1,0.13,20), brushed, 1.75,1.02,-1.45, scene);
+// utensil crock + board
+mesh(cyl(0.06,0.06,0.15), M(0xf3efe8), 1.0,1.0,-1.5, scene);
+mesh(box(0.28,0.4,0.03), M(0xa8743f), 1.15,1.12,-1.66, scene);
+
+// island counter (between knight and camera)
+const ISL_TOP = 0.92;
+mesh(box(3.0,0.86,0.8), M(0xe4ddd3,{roughness:0.6}), 0,0.43,0.65, scene);
+mesh(box(3.08,0.06,0.88), marble, 0,0.89,0.65, scene);
+
+// pie
+const pie = new THREE.Group(); pie.position.set(-0.42, ISL_TOP, 0.7); scene.add(pie);
+mesh(cyl(0.18,0.145,0.065,36), new THREE.MeshStandardMaterial({color:0xe8e2d4,transparent:true,opacity:0.45,roughness:0.1}), 0,0.033,0, pie);
+mesh(cyl(0.155,0.155,0.02,36), M(0xc8661f,{roughness:0.45}), 0,0.058,0, pie);
+const crust = mesh(new THREE.TorusGeometry(0.16,0.02,8,36), M(0xd8a058,{roughness:0.8}), 0,0.065,0, pie);
+crust.rotation.x = Math.PI/2;
+// chestnut plate
+mesh(cyl(0.14,0.11,0.02,28), M(0xf6f3ee), -1.0,ISL_TOP+0.01,0.62, scene);
+for(let i=0;i<9;i++){ const c=mesh(sph(0.025,10,8), M(0x4a2414,{roughness:0.4}), -1.0+Math.cos(i*2.1)*0.06*(i%3), ISL_TOP+0.04, 0.62+Math.sin(i*2.1)*0.05*(i%3), scene); c.scale.set(1,0.8,1.1); }
+// pumpkins
+function pumpkin(x,z,s){
+  const g = new THREE.Group(); g.position.set(x,ISL_TOP+0.07*s,z); g.scale.setScalar(s); scene.add(g);
+  const pm = M(0xe0761e,{roughness:0.55});
+  for(let i=0;i<8;i++){ const lobe=mesh(sph(0.075,14,10), pm, Math.cos(i*Math.PI/4)*0.045,0,Math.sin(i*Math.PI/4)*0.045, g); lobe.scale.set(0.8,0.9,0.8); }
+  mesh(cyl(0.012,0.016,0.06,8), M(0x5b4a22), 0,0.08,0, g);
+}
+pumpkin(-1.25,0.95,1.0); pumpkin(0.95,0.95,1.25);
+
+/* ---------- rolling pin ---------- */
+const wood = M(0xd9a86b,{roughness:0.55});
+const pin = new THREE.Group(); scene.add(pin);
+mesh(cyl(0.036,0.036,0.46,24), wood, 0,0,0, pin).rotation.z = Math.PI/2;
+[-1,1].forEach(s=>{
+  mesh(cyl(0.017,0.017,0.13,12), wood, s*0.295,0,0, pin).rotation.z = Math.PI/2;
+  mesh(sph(0.022,12,8), wood, s*0.365,0,0, pin);
+});
+
+/* ---------- knight ---------- */
+const steel = M(0xc2c6cd,{metalness:0.85, roughness:0.28});
+const steelDark = M(0x6e737b,{metalness:0.8, roughness:0.4});
+const gold = M(0xd9a441,{metalness:0.9, roughness:0.3});
+const tabardM = M(0xc4521c,{roughness:0.85});
+const plumeM = M(0xf3efe6,{roughness:0.6});
+const leather = M(0x4a3020,{roughness:0.8});
+
+const knight = new THREE.Group(); scene.add(knight);
+
+// legs
+[-1,1].forEach(s=>{
+  mesh(cyl(0.068,0.06,0.44), steel, s*0.1,0.74,0, knight);
+  mesh(sph(0.07), steelDark, s*0.1,0.52,0.02, knight);
+  mesh(cyl(0.058,0.05,0.42), steel, s*0.1,0.3,0, knight);
+  mesh(box(0.1,0.07,0.24), steelDark, s*0.1,0.035,0.05, knight);
+});
+
+// torso (pivot at hips)
+const torso = new THREE.Group(); torso.position.set(0,1.0,0); knight.add(torso);
+mesh(cyl(0.17,0.21,0.17), steelDark, 0,-0.03,0, torso);
+const chest = mesh(cyl(0.215,0.17,0.45,24), steel, 0,0.26,0, torso); chest.scale.z = 0.72;
+const tab = mesh(box(0.27,0.56,0.015), tabardM, 0,0.14,0.158, torso); tab.rotation.x = -0.07;
+const emb = mesh(new THREE.OctahedronGeometry(0.045), gold, 0,0.28,0.175, torso); emb.scale.z = 0.3;
+const belt = mesh(new THREE.TorusGeometry(0.185,0.018,8,28), leather, 0,0.05,0, torso);
+belt.rotation.x = Math.PI/2; belt.scale.set(1,0.78,1);
+mesh(box(0.06,0.05,0.02), gold, 0,0.05,0.155, torso);
+mesh(cyl(0.095,0.11,0.08), steelDark, 0,0.5,0, torso);
+[-1,1].forEach(s=>{ const p=mesh(sph(0.115,20,14), steel, s*0.24,0.445,0, torso); p.scale.set(1,0.78,1.05); });
+
+// head (pivot at neck)
+const head = new THREE.Group(); head.position.set(0,0.55,0); head.rotation.order = 'YXZ'; torso.add(head);
+mesh(cyl(0.12,0.125,0.25,28), steel, 0,0.13,0, head);
+mesh(new THREE.SphereGeometry(0.12,28,14,0,Math.PI*2,0,Math.PI/2), steel, 0,0.255,0, head);
+mesh(box(0.012,0.2,0.04), gold, 0,0.2,0.11, head);      // crest ridge front
+mesh(box(0.012,0.05,0.24), gold, 0,0.36,0, head);       // crest on top
+const eyeMat = new THREE.MeshBasicMaterial({color:0xffcf6a});
+const eyes = mesh(new THREE.PlaneGeometry(0.17,0.024), eyeMat, 0,0.155,0.1265, head);
+eyes.castShadow = false;
+mesh(box(0.2,0.012,0.01), steelDark, 0,0.172,0.124, head);
+for(let i=0;i<5;i++){ mesh(sph(0.007,6,4), steelDark, -0.04+i*0.02,0.08,0.124, head); }
+// long white plume (hair)
+const plume = new THREE.Group(); plume.position.set(0,0.3,-0.06); head.add(plume);
+for(let i=0;i<9;i++){
+  const x = -0.09 + i*0.0225;
+  const strand = mesh(box(0.024,0.72,0.014), plumeM, x,-0.36,-0.06-Math.abs(x)*0.25, plume);
+  strand.rotation.x = 0.16; strand.rotation.z = x*0.5;
+}
+
+// arms
+function makeArm(s){
+  const pivot = new THREE.Group(); pivot.position.set(s*0.24,0.42,0); torso.add(pivot);
+  mesh(cyl(0.055,0.05,0.33), steel, 0,-0.165,0, pivot);
+  const elbow = new THREE.Group(); elbow.position.set(0,-0.33,0); pivot.add(elbow);
+  mesh(sph(0.06), steelDark, 0,0,0, elbow);
+  mesh(cyl(0.05,0.042,0.3), steel, 0,-0.16,0, elbow);
+  mesh(cyl(0.058,0.05,0.06), gold, 0,-0.29,0, elbow);
+  const hand = mesh(box(0.075,0.11,0.06), steelDark, 0,-0.365,0, elbow);
+  mesh(box(0.025,0.05,0.05), steelDark, s*-0.045,-0.34,0.01, elbow);
+  return {pivot, elbow, L1:0.33, L2:0.37};
+}
+const armR = makeArm(-1); // knight's right = image left (-x)
+const armL = makeArm( 1);
+
+/* ---------- timeline ---------- */
+function ss(x){ return x*x*(3-2*x); }
+function track(keys){
+  return function(t){
+    if(t <= keys[0][0]) return keys[0][1];
+    for(let i=1;i<keys.length;i++){
+      if(t <= keys[i][0]){
+        const a=keys[i-1], b=keys[i], u=ss((t-a[0])/(b[0]-a[0]));
+        if(Array.isArray(a[1])) return a[1].map((v,j)=>v+(b[1][j]-v)*u);
+        return a[1]+(b[1]-a[1])*u;
+      }
+    }
+    return keys[keys.length-1][1];
+  };
+}
+
+const T = {
+  bodyYaw: track([[0,0],[10.0,0],[10.5,-0.15],[11.0,-0.6],[11.5,-1.2],[12.0,-1.8],[12.5,-2.1],[15.0,-2.1],[15.5,-1.8],[16.0,-0.6],[16.5,-0.1],[17.0,0],[30,0]]),
+  rootX:   track([[0,0],[24.0,0],[25.0,-0.06],[26.5,-0.06],[27.5,0],[30,0]]),
+  torsoPitch: track([[0,0.05],[1.0,0.07],[1.5,0.12],[2.0,0.18],[2.5,0.18],[3.0,0.08],[3.5,0.03],[7.0,0.03],[7.5,0.12],[8.0,0.18],[9.5,0.18],[10.0,0.15],[10.5,0.12],[11.5,0.05],[15.5,0.05],[16.5,0.1],[17.5,0.1],[18.0,0.05],[22.0,0.05],[22.5,0.15],[24.0,0.18],[25.0,0.25],[26.5,0.25],[27.5,0.18],[30,0.18]]),
+  torsoRoll:  track([[0,0],[24.0,0],[25.0,0.08],[26.5,0.08],[27.5,0.02],[30,0.02]]),
+  headYaw:   track([[0,0],[9.5,0],[10.0,-0.25],[10.5,-1.35],[11.0,-1.0],[11.5,-0.5],[12.5,-0.3],[15.0,-0.3],[15.5,0.2],[16.0,0.3],[16.5,0.05],[17.0,0],[23.5,0],[24.5,-0.05],[27.0,-0.1],[28.0,-0.05],[30,-0.05]]),
+  headPitch: track([[0,0],[0.5,0],[1.0,0.2],[1.5,0.35],[2.0,0.4],[3.0,0.4],[3.5,0.35],[6.0,0.35],[6.5,0.0],[7.0,0.0],[7.5,0.35],[8.5,0.4],[9.0,0.05],[9.5,0],[10.0,-0.15],[10.5,-0.05],[11.0,0],[16.0,0],[16.5,-0.05],[17.5,0],[23.5,0],[24.0,-0.1],[24.5,-0.15],[25.0,0.12],[25.5,0.18],[26.5,0.1],[27.0,0],[27.5,-0.05],[30,-0.05]]),
+  headRoll:  track([[0,0],[1.0,0.05],[2.0,0],[4.0,0.08],[6.0,0.08],[6.5,0.03],[7.5,0],[18.0,0],[18.5,-0.07],[21.5,-0.07],[22.0,0],[24.0,0],[24.5,0.1],[25.0,0.25],[26.5,0.25],[27.0,0.12],[27.5,0.08],[30,0.06]]),
+  laugh:     track([[0,0],[23.5,0],[24.0,1],[27.0,1],[27.5,0.25],[30,0.2]]),
+  eyes:      track([[0,1],[0.5,1],[0.8,0.15],[1.2,0.15],[1.5,0.6],[6.0,0.6],[6.5,1],[7.0,1],[7.5,0.6],[9.0,0.6],[9.2,1],[9.7,1],[9.9,0.15],[10.3,0.15],[10.5,1],[15.2,1],[15.5,0.15],[16.1,0.15],[16.4,1],[23.8,1],[24.2,0.45],[27.0,0.45],[27.5,0.8],[30,0.8]]),
+  pin: (function(){ const R0=[0.05,0.955,0.5,0,-0.06]; return track([[0,R0],[2.5,R0],[3.0,[0.03,1.06,0.42,-0.15,0]],[3.5,[-0.03,1.13,0.37,-0.42,0]],[5.0,[-0.05,1.14,0.36,-0.45,0.05]],[6.5,[-0.03,1.13,0.37,-0.4,0]],[7.0,[-0.02,1.12,0.38,-0.38,0]],[7.5,[0.03,1.04,0.43,-0.12,-0.03]],[8.0,R0],[30,R0]]); })(),
+  gripR: track([[0,0],[1.6,0],[2.0,1],[10.5,1],[10.9,0],[30,0]]),
+  gripL: track([[0,0],[1.6,0],[2.0,1],[10.5,1],[10.9,0],[30,0]]),
+  hangR: track([[0,0],[11.0,0],[11.6,1],[15.5,1],[16.2,0],[30,0]]),
+  freeR: track([[0,[-0.5,0.94,0.4]],[1.0,[-0.5,0.94,0.4]],[1.5,[-0.35,1.02,0.42]],[2.0,[-0.18,0.98,0.48]],[10.5,[-0.18,0.98,0.48]],[11.0,[-0.3,1.0,0.4]],[16.0,[-0.35,0.98,0.4]],[16.5,[-0.42,0.94,0.42]],[17.0,[-0.62,0.99,0.42]],[17.5,[-0.55,0.94,0.42]],[22.0,[-0.5,0.94,0.42]],[22.5,[-0.56,0.94,0.4]],[30,[-0.56,0.94,0.4]]]),
+  freeL: track([[0,[0.5,0.94,0.4]],[1.0,[0.5,0.94,0.4]],[1.5,[0.35,1.02,0.42]],[2.0,[0.22,0.98,0.48]],[10.5,[0.22,0.98,0.48]],[11.0,[0.02,1.0,0.4]],[11.5,[-0.14,0.97,0.38]],[12.0,[-0.22,0.94,0.36]],[15.5,[-0.22,0.94,0.36]],[16.0,[-0.02,0.96,0.42]],[16.5,[0.1,0.97,0.47]],[17.6,[0.12,0.97,0.47]],[18.0,[0.15,1.28,0.28]],[18.5,[0.17,1.58,0.1]],[19.5,[0.16,1.62,0.07]],[20.5,[0.18,1.6,0.08]],[21.5,[0.17,1.6,0.08]],[22.0,[0.3,1.25,0.32]],[22.5,[0.52,0.94,0.4]],[30,[0.52,0.94,0.4]]])
+};
+
+/* ---------- two-bone IK ---------- */
+const DOWN = new THREE.Vector3(0,-1,0);
+function solveArm(arm, target, poleLocal){
+  const S = new THREE.Vector3(); arm.pivot.getWorldPosition(S);
+  const parentQ = new THREE.Quaternion(); arm.pivot.parent.getWorldQuaternion(parentQ);
+  const D = target.clone().sub(S);
+  let d = D.length();
+  const dir = d > 1e-6 ? D.multiplyScalar(1/d) : new THREE.Vector3(0,-1,0);
+  d = Math.min(Math.max(d,0.08), arm.L1+arm.L2-0.002);
+  const a = (arm.L1*arm.L1 - arm.L2*arm.L2 + d*d)/(2*d);
+  const h = Math.sqrt(Math.max(0, arm.L1*arm.L1 - a*a));
+  const pole = poleLocal.clone().applyQuaternion(parentQ);
+  const bend = pole.sub(dir.clone().multiplyScalar(pole.dot(dir)));
+  if(bend.lengthSq() < 1e-8) bend.set(0,0,-1);
+  bend.normalize();
+  const E = S.clone().addScaledVector(dir,a).addScaledVector(bend,h);
+  const H = S.clone().addScaledVector(dir,d);
+  const u = E.clone().sub(S).normalize();
+  const f = H.clone().sub(E).normalize();
+  const qU = new THREE.Quaternion().setFromUnitVectors(DOWN,u);
+  const qF = new THREE.Quaternion().setFromUnitVectors(DOWN,f);
+  arm.pivot.quaternion.copy(parentQ.clone().invert().multiply(qU));
+  arm.elbow.quaternion.copy(qU.clone().invert().multiply(qF));
+}
+const poleR = new THREE.Vector3(-1,-0.4,-0.5);
+const poleL = new THREE.Vector3( 1,-0.4,-0.5);
+
+function hangTarget(arm, side){
+  const S = new THREE.Vector3(); arm.pivot.getWorldPosition(S);
+  const q = new THREE.Quaternion(); torso.getWorldQuaternion(q);
+  return S.add(new THREE.Vector3(side*0.05,-0.64,0.1).applyQuaternion(q));
+}
+
+/* ---------- pose at time t ---------- */
+const V = (a)=>new THREE.Vector3(a[0],a[1],a[2]);
+function pose(t){
+  const lg = T.laugh(t);
+  const bob = Math.sin(t*Math.PI*2*2.5);
+  knight.position.x = T.rootX(t);
+  knight.rotation.y = T.bodyYaw(t);
+  torso.position.y = 1.0 + lg*0.008*Math.abs(bob);
+  torso.rotation.set(T.torsoPitch(t) + lg*0.035*bob + 0.006*Math.sin(t*1.7), 0, T.torsoRoll(t));
+  head.rotation.set(T.headPitch(t) - lg*0.05*bob, T.headYaw(t), T.headRoll(t));
+  const e = T.eyes(t);
+  eyes.scale.y = Math.max(0.08, e);
+  eyeMat.color.setRGB(1.0, 0.62+0.2*e, 0.25+0.2*e);
+
+  const p = T.pin(t);
+  pin.position.set(p[0],p[1],p[2]);
+  pin.rotation.set(0,p[4],p[3]);
+
+  scene.updateMatrixWorld(true);
+
+  const gR = pin.localToWorld(new THREE.Vector3(-0.2,0.02,0));
+  const gL = pin.localToWorld(new THREE.Vector3( 0.2,0.02,0));
+  let tR = V(T.freeR(t)).lerp(gR, T.gripR(t));
+  let tL = V(T.freeL(t)).lerp(gL, T.gripL(t));
+  const hr = T.hangR(t);
+  if(hr > 0) tR.lerp(hangTarget(armR,-1), hr);
+
+  solveArm(armR, tR, poleR);
+  solveArm(armL, tL, poleL);
+}
+
+/* ---------- playback ---------- */
+const tc = document.getElementById('tc');
+function hashTime(){
+  const m = location.hash.match(/t=(-?[\d.]+)/);
+  if(!m) return null;
+  const v = parseFloat(m[1]);
+  return isNaN(v) ? null : Math.min(DUR, Math.max(0, v));
+}
+let fixedT = hashTime();
+let start = null;
+addEventListener('hashchange', ()=>{ fixedT = hashTime(); start = null; });
+
+function frame(now){
+  let t;
+  if(fixedT !== null){ t = fixedT; }
+  else {
+    if(start === null) start = now;
+    t = Math.min(DUR, (now - start)/1000);
+  }
+  pose(t);
+  renderer.render(scene, camera);
+  tc.textContent = t.toFixed(2) + ' s';
+  requestAnimationFrame(frame);
+}
+pose(fixedT !== null ? fixedT : 0);
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

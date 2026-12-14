@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The Kitchen Knight</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html,body{margin:0;height:100%;background:#1a1410;overflow:hidden}
+  canvas{display:block}
+  #hud{position:fixed;left:10px;bottom:8px;color:#f3e3c8;font:12px/1.2 monospace;opacity:.65;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="hud"></div>
+<script src="../../_lib/three-r128.min.js"></script>
+<script>
+(function(){
+"use strict";
+const V=(x,y,z)=>new THREE.Vector3(x,y,z);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const DURATION=30;
+
+/* ---------------- renderer / scene ---------------- */
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x231a14);
+
+const camera=new THREE.PerspectiveCamera(38,innerWidth/innerHeight,0.05,50);
+
+// small warm environment so the armor reads as metal
+(function(){
+  const env=new THREE.Scene();
+  env.add(new THREE.Mesh(new THREE.BoxGeometry(10,10,10),new THREE.MeshBasicMaterial({color:0x5a4230,side:THREE.BackSide})));
+  const pan=(w,h,c,x,y,z,ry)=>{const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({color:c,side:THREE.DoubleSide}));m.position.set(x,y,z);m.rotation.y=ry||0;env.add(m);};
+  pan(4,2,new THREE.Color(3,2.6,2.1),0,4.5,0,0);
+  pan(3,3,new THREE.Color(1.6,1.3,1.0),0,0,4.8,0);
+  pan(2,2,new THREE.Color(2.2,1.6,0.9),-4.8,1,0,Math.PI/2);
+  pan(3,2,new THREE.Color(0.8,0.75,0.7),4.8,0,0,Math.PI/2);
+  const pm=new THREE.PMREMGenerator(renderer);
+  scene.environment=pm.fromScene(env,0.04).texture;
+})();
+
+/* ---------------- helpers ---------------- */
+const M=(c,o)=>new THREE.MeshStandardMaterial(Object.assign({color:c,roughness:.6,metalness:0},o||{}));
+const mat={
+  steel:M(0xc4cad3,{metalness:.85,roughness:.3}),
+  dsteel:M(0x60666f,{metalness:.8,roughness:.4}),
+  tabard:M(0xc4521c,{roughness:.9}),
+  mail:M(0x34456a,{metalness:.35,roughness:.6}),
+  hair:M(0xf1eee6,{roughness:.75}),
+  leather:M(0x5a3a22,{roughness:.8}),
+  gold:M(0xd9a441,{metalness:.9,roughness:.3}),
+  black:new THREE.MeshBasicMaterial({color:0x07080a}),
+  eye:new THREE.MeshBasicMaterial({color:0xbff2ff}),
+  mouth:new THREE.MeshBasicMaterial({color:0xffc79a}),
+  wood:M(0xd8a56a,{roughness:.55}),
+  dwood:M(0x9c6a3a,{roughness:.6}),
+  marble:M(0xf6f3ee,{roughness:.25,metalness:.05}),
+  cab:M(0xe9e3d9,{roughness:.6}),
+  wall:M(0xe7ddcf,{roughness:.95}),
+  floor:M(0x7d5f44,{roughness:.8}),
+  glass:M(0x0e1626,{roughness:.1,metalness:.3}),
+  frame:M(0xf4f0ea,{roughness:.6}),
+  bulb:new THREE.MeshBasicMaterial({color:0xffdc96}),
+  pumpkin:M(0xe2731f,{roughness:.6}),
+  stem:M(0x5b4a2a),
+  plant:M(0x4d6b33,{roughness:.9}),
+  pot:M(0xd8c7ad),
+  filling:M(0xc96a1d,{roughness:.5}),
+  crust:M(0xe0a85f,{roughness:.8}),
+  dish:M(0xdfe8e6,{roughness:.1,metalness:.1,transparent:true,opacity:.55}),
+  chestnut:M(0x4a2616,{roughness:.4}),
+  plate:M(0xfafafa,{roughness:.3})
+};
+function mesh(geo,m,parent,x,y,z){const o=new THREE.Mesh(geo,m);o.position.set(x||0,y||0,z||0);o.castShadow=true;o.receiveShadow=true;if(parent)parent.add(o);return o;}
+const cylG=(rt,rb,h,s)=>new THREE.CylinderGeometry(rt,rb,h,s||16);
+const boxG=(w,h,d)=>new THREE.BoxGeometry(w,h,d);
+const sphG=(r,a,b)=>new THREE.SphereGeometry(r,a||20,b||14);
+
+/* ---------------- kitchen ---------------- */
+const floor=mesh(new THREE.PlaneGeometry(14,14),mat.floor,scene);floor.rotation.x=-Math.PI/2;
+const wall=mesh(new THREE.PlaneGeometry(12,5),mat.wall,scene,0,2.5,-2.6);
+// back counter run
+mesh(boxG(8,.9,.6),mat.cab,scene,0,.45,-2.3);
+mesh(boxG(8.05,.05,.64),mat.marble,scene,0,.925,-2.3);
+// window (her right / screen left)
+const win=new THREE.Group();win.position.set(-1.55,1.75,-2.58);scene.add(win);
+mesh(new THREE.PlaneGeometry(1.4,1.3),mat.glass,win,0,0,0);
+[[0,.68,1.55,.08],[0,-.68,1.55,.08]].forEach(a=>mesh(boxG(a[2],a[3],.08),mat.frame,win,a[0],a[1],.03));
+[[-.74,0],[.74,0]].forEach(a=>mesh(boxG(.08,1.44,.08),mat.frame,win,a[0],a[1],.03));
+mesh(boxG(.05,1.3,.05),mat.frame,win,0,0,.03);
+mesh(boxG(1.4,.05,.05),mat.frame,win,0,0,.03);
+mesh(boxG(1.6,.05,.2),mat.frame,win,0,-.74,.1);
+for(let i=0;i<18;i++){ // string lights
+  let x,y;
+  if(i<10){x=-.7+i*.155;y=.62-.05*Math.sin(i/9*Math.PI);} else {x=.7;y=.5-(i-10)*.13;}
+  mesh(sphG(.018,8,6),mat.bulb,win,x,y,.08);
+}
+for(let i=0;i<5;i++) mesh(sphG(.015,8,6),mat.bulb,win,-.6+i*.3,-.7,.14);
+// plants on sill
+[-.45,.35].forEach(x=>{mesh(cylG(.07,.06,.12),mat.pot,win,x,-.66,.14);mesh(sphG(.09,10,8),mat.plant,win,x,-.55,.14);});
+// sink + faucet
+mesh(boxG(.8,.02,.4),M(0xcfd3d6,{metalness:.6,roughness:.3}),scene,-1.55,.952,-2.3);
+mesh(cylG(.015,.015,.3),mat.steel,scene,-1.55,1.1,-2.5);
+const spout=mesh(cylG(.012,.012,.18),mat.steel,scene,-1.55,1.25,-2.42);spout.rotation.x=Math.PI/2;
+// right side: cabinets, hood, stove
+mesh(boxG(1.6,.9,.35),mat.cab,scene,.9,2.35,-2.42);
+const hood=mesh(cylG(.25,.55,.35,4),mat.steel,scene,2.0,2.05,-2.3);hood.rotation.y=Math.PI/4;
+mesh(boxG(.25,.8,.25),mat.steel,scene,2.0,2.6,-2.45);
+mesh(boxG(.9,.04,.55),mat.dsteel,scene,2.0,.97,-2.3);
+mesh(boxG(.4,.5,.4),M(0x9aa0a6,{metalness:.7,roughness:.3}),scene,2.6,1.2,-2.35); // pot
+mesh(boxG(.35,.45,.03),mat.dwood,scene,1.1,1.18,-2.55); // cutting board
+// island
+mesh(boxG(2.6,.9,.9),mat.cab,scene,0,.45,.72);
+const top=mesh(boxG(2.7,.05,.98),mat.marble,scene,0,.915,.72);
+// pie
+const pie=new THREE.Group();pie.position.set(-.42,.94,.86);scene.add(pie);
+mesh(cylG(.22,.17,.07,32),mat.dish,pie,0,.035,0);
+mesh(cylG(.185,.185,.05,32),mat.filling,pie,0,.04,0);
+const crust=mesh(new THREE.TorusGeometry(.19,.022,8,40),mat.crust,pie,0,.068,0);crust.rotation.x=Math.PI/2;
+// chestnuts
+const plate=new THREE.Group();plate.position.set(-1.08,.94,.8);scene.add(plate);
+mesh(cylG(.14,.1,.03,24),mat.plate,plate,0,.015,0);
+for(let i=0;i<7;i++){const a=i*0.9;mesh(sphG(.03,10,8),mat.chestnut,plate,Math.cos(a)*.06*(i%2+.4),.045,Math.sin(a)*.06*(i%2+.4));}
+// pumpkins
+function pumpkin(x,z,r){const g=new THREE.Group();g.position.set(x,.94,z);scene.add(g);
+  for(let i=0;i<6;i++){const s=mesh(sphG(r*.62,14,10),mat.pumpkin,g,Math.cos(i/6*Math.PI*2)*r*.38,r*.62,Math.sin(i/6*Math.PI*2)*r*.38);s.scale.y=.85;}
+  mesh(cylG(r*.08,r*.12,r*.4,6),mat.stem,g,0,r*1.25,0);}
+pumpkin(-1.2,1.08,.1);pumpkin(.95,1.08,.13);
+
+/* ---------------- lights ---------------- */
+scene.add(new THREE.HemisphereLight(0xfff0dc,0x3a2a1c,.55));
+const key=new THREE.DirectionalLight(0xffe4c0,.95);key.position.set(1.6,3.6,3.2);key.castShadow=true;
+key.shadow.mapSize.set(2048,2048);Object.assign(key.shadow.camera,{left:-2.5,right:2.5,top:3,bottom:-1,near:.5,far:10});key.shadow.bias=-0.0005;
+scene.add(key);
+const winLight=new THREE.PointLight(0xffa860,.9,6,2);winLight.position.set(-1.55,1.9,-2.1);scene.add(winLight);
+const rim=new THREE.PointLight(0xfff0e0,.5,6,2);rim.position.set(.4,2.6,-1.3);scene.add(rim);
+const fill=new THREE.PointLight(0xffd4a8,.35,8,2);fill.position.set(-1.5,1.6,2.5);scene.add(fill);
+
+/* ---------------- the knight ---------------- */
+const root=new THREE.Group();scene.add(root);
+const pelvis=new THREE.Group();pelvis.position.y=.92;root.add(pelvis);
+[-1,1].forEach(s=>{
+  mesh(cylG(.085,.075,.42),mat.mail,pelvis,s*.11,-.24,0);
+  mesh(sphG(.075),mat.steel,pelvis,s*.11,-.47,.02);
+  mesh(cylG(.075,.065,.38),mat.steel,pelvis,s*.11,-.68,0);
+  mesh(boxG(.12,.08,.26),mat.dsteel,pelvis,s*.11,-.88,.05);
+});
+const skirt=mesh(cylG(.2,.26,.28,20),mat.tabard,pelvis,0,-.1,0);skirt.scale.z=.8;
+
+const spine=new THREE.Group();pelvis.add(spine);
+const torso=mesh(cylG(.24,.19,.52,20),mat.tabard,spine,0,.27,0);torso.scale.z=.72;
+const plateM=mesh(sphG(.2,24,16),mat.steel,spine,0,.37,.05);plateM.scale.set(1.05,1,.62);
+const emb=mesh(cylG(.045,.045,.012,20),mat.gold,spine,0,.37,.175);emb.rotation.x=Math.PI/2;
+const belt=mesh(new THREE.TorusGeometry(.205,.025,8,28),mat.leather,spine,0,.04,0);belt.rotation.x=Math.PI/2;belt.scale.y=.75;
+mesh(cylG(.1,.13,.08,16),mat.steel,spine,0,.53,0);
+const shoulders={};
+[-1,1].forEach(s=>{
+  const p=mesh(sphG(.11),mat.steel,spine,s*.27,.46,0);p.scale.set(1.1,.8,1);
+  const p2=mesh(sphG(.1),mat.steel,spine,s*.29,.42,0);p2.scale.set(1.05,.6,.95);
+  const a=new THREE.Object3D();a.position.set(s*.26,.43,0);spine.add(a);shoulders[s]=a;
+});
+// long white hair (falls in front of the shoulders and down the back)
+const lockR=mesh(boxG(.07,.62,.035),mat.hair,spine,-.165,.38,.19);
+const lockL=mesh(boxG(.07,.62,.035),mat.hair,spine,.165,.38,.19);
+lockR.geometry.translate(0,0,0);
+mesh(boxG(.32,.82,.05),mat.hair,spine,0,.3,-.2);
+
+const head=new THREE.Group();head.position.set(0,.57,0);spine.add(head);
+mesh(cylG(.13,.125,.22,24),mat.steel,head,0,.14,0);
+mesh(new THREE.SphereGeometry(.13,24,12,0,Math.PI*2,0,Math.PI/2),mat.steel,head,0,.25,0);
+mesh(boxG(.21,.032,.03),mat.black,head,0,.17,.118);
+const eyes=[-1,1].map(s=>mesh(boxG(.042,.022,.01),mat.eye,head,s*.046,.17,.135));
+const mouth=mesh(new THREE.CircleGeometry(.03,20),mat.mouth,head,0,.07,.131);
+mouth.castShadow=false;
+mesh(boxG(.016,.05,.02),mat.steel,head,0,.115,.13);
+mesh(boxG(.035,.07,.27),mat.hair,head,0,.37,-.02); // crest
+mesh(boxG(.24,.2,.05),mat.hair,head,0,.2,-.13);      // hair under the helm at the back
+
+// arms live in world space, solved by 2-bone IK each frame
+const DOWN=V(0,-1,0);
+function limbGeo(r1,r2){const g=cylG(r1,r2,1,14);g.translate(0,-.5,0);return g;}
+function makeArm(s){
+  return {s,
+    upper:mesh(limbGeo(.058,.05),mat.tabard,scene),
+    elbow:mesh(sphG(.055),mat.steel,scene),
+    fore:mesh(limbGeo(.045,.05),mat.steel,scene),
+    hand:mesh(boxG(.075,.09,.06),mat.dsteel,scene)};
+}
+const armR=makeArm(-1), armL=makeArm(1);
+
+// rolling pin
+const pinG=new THREE.Group();scene.add(pinG);
+const pinSpin=new THREE.Group();pinG.add(pinSpin);
+(function(){
+  const b=mesh(cylG(.034,.034,.5,24),mat.wood,pinSpin);b.rotation.z=Math.PI/2;
+  [-1,1].forEach(s=>{const h=mesh(cylG(.016,.016,.12,12),mat.wood,pinSpin,s*.31,0,0);h.rotation.z=Math.PI/2;
+    mesh(sphG(.022,12,10),mat.wood,pinSpin,s*.38,0,0);});
+  mesh(boxG(.5,.006,.012),mat.dwood,pinSpin,0,.033,0);
+})();
+
+/* ---------------- timeline (matches the 30 s clip) ---------------- */
+// her right hand = knight's right = screen left (-x)
+const ease=x=>x*x*(3-2*x);
+function seg(k,t){const n=k.length;if(t<=k[0][0])return[0,0,0];if(t>=k[n-1][0])return[n-1,n-1,0];
+  for(let i=0;i<n-1;i++)if(t<k[i+1][0]){const a=k[i][0],b=k[i+1][0];return[i,i+1,ease((t-a)/(b-a))];}return[n-1,n-1,0];}
+function num(k,t){const[i,j,f]=seg(k,t);return k[i][1]+(k[j][1]-k[i][1])*f;}
+function vec(k,t){const[i,j,f]=seg(k,t);const a=k[i][1],b=k[j][1];return V(a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f,a[2]+(b[2]-a[2])*f);}
+
+const K={
+  // 0-10.5 facing camera; 10.5 looks to the window; 11-15 turned away gazing out; 15.5-16.5 turns back
+  yaw:[[0,0],[10.6,0],[11.0,-.45],[11.5,-1.5],[12.3,-2.15],[15.0,-2.2],[15.5,-1.3],[16.0,-.5],[16.5,0],[30,0]],
+  spYaw:[[0,0],[10.0,0],[10.5,-.25],[11.0,-.3],[11.6,-.1],[15,-.1],[15.5,-.15],[16.5,0],[30,0]],
+  spPitch:[[0,.08],[1.0,.08],[1.5,.16],[2.0,.2],[2.5,.2],[3.0,.06],[7.0,.06],[7.5,.12],[8.0,.18],[9.0,.18],[10.0,.12],[10.5,.08],[11.5,.03],[15.0,.03],[16.5,.12],[17.5,.12],[18.0,.04],[22.5,.04],[23.0,.14],[23.5,.15],[27.0,.17],[27.5,.14],[30,.14]],
+  spRoll:[[0,0],[23.5,0],[24.5,.05],[25.5,.09],[27.0,.09],[28.0,.04],[30,.04]],
+  rootX:[[0,0],[24,0],[25.5,-.07],[27,-.07],[28,-.03],[30,-.03]],
+  hPitch:[[0,0],[.5,0],[1.0,.12],[1.5,.38],[2.5,.42],[3.0,.35],[3.5,.3],[6.0,.3],[6.5,.02],[7.0,.02],[7.5,.38],[8.5,.4],[9.0,.03],[9.5,.03],[10.0,-.15],[10.5,-.08],[15.0,-.08],[15.5,-.12],[16.0,-.15],[16.5,0],[23.5,0],[24.0,-.06],[27,-.06],[27.5,0],[30,0]],
+  hYaw:[[0,0],[10.0,0],[10.5,-1.15],[11.0,-1.0],[11.5,-.55],[12.3,-.35],[15,-.3],[15.5,-.35],[16.0,-.2],[16.5,0],[30,0]],
+  hRoll:[[0,0],[3.0,0],[3.5,.08],[6.0,.08],[6.5,.14],[7.0,.14],[7.5,.04],[9.0,.06],[9.5,.1],[10.0,.12],[10.5,0],[16.5,0],[18,.05],[22,.08],[22.5,.05],[24.0,.1],[27,.14],[27.5,.12],[30,.12]],
+  eyes:[[0,1],[.6,1],[.9,0],[1.2,0],[1.5,.45],[6.0,.5],[6.3,1],[7.2,1],[7.5,.45],[8.7,.45],[9.0,1],[9.7,1],[9.9,0],[10.3,0],[10.5,1],[15.2,1],[15.4,0],[16.1,0],[16.4,1],[23.6,1],[24.0,.3],[27.0,.3],[27.5,.65],[30,.65]],
+  mouth:[[0,.2],[23.0,.25],[23.5,.45],[24.0,1],[27.0,1],[27.5,.55],[30,.55]],
+  laugh:[[0,0],[23.7,0],[24.0,1],[27.0,1],[27.6,0],[30,0]],
+  tuck:[[0,0],[18.3,0],[18.6,1],[21.8,1],[22.1,0],[30,0]],
+  cam:[[0,0],[11.5,0],[13.0,1],[15.0,1],[16.3,0],[30,0]],
+  // rolling pin: rests, picked up (2-3), held diagonally and examined (3.5-7), rolled on the counter (8-9.5), left there
+  pinC:[[0,[.1,.975,.56]],[2.5,[.1,.975,.56]],[3.0,[-.02,1.16,.42]],[3.5,[-.07,1.2,.38]],[4.5,[-.06,1.22,.39]],[5.5,[-.07,1.2,.37]],[6.0,[-.06,1.2,.38]],[7.0,[-.05,1.19,.39]],[7.5,[0,1.08,.46]],[8.0,[.06,.975,.54]],[8.5,[.06,.975,.66]],[9.0,[.06,.975,.54]],[9.5,[.07,.975,.57]],[30,[.07,.975,.57]]],
+  pinA:[[0,[1,0,0]],[2.5,[1,0,0]],[3.0,[1,-.08,0]],[3.5,[1,-.72,.05]],[4.5,[1,-.8,-.1]],[5.5,[1,-.7,.12]],[6.0,[1,-.75,0]],[7.0,[1,-.75,0]],[7.5,[1,-.15,0]],[8.0,[1,0,0]],[9.5,[1,0,0]],[11,[1,0,.1]],[30,[1,0,.1]]],
+  pinSpin:[[0,0],[8.0,0],[8.5,3.5],[9.0,0],[9.5,.9],[30,.9]]
+};
+const CY=.965;
+const W=(x,y,z)=>({w:[x,y,z]}), L=(x,y,z)=>({l:[x,y,z]}), P=(s,dy)=>({p:s,dy:dy||0});
+const HR=[[0,W(-.5,CY,.42)],[1.0,W(-.5,CY,.42)],[1.5,W(-.25,1.04,.5)],[2.0,P(-1)],[10.3,P(-1)],[10.6,P(-1,.03)],[11.0,W(-.3,1.0,.4)],
+  [11.5,L(-.32,-.12,.12)],[15.0,L(-.32,-.12,.12)],[15.6,L(-.3,-.05,.2)],[16.2,W(-.4,CY,.4)],[16.6,W(-.45,CY,.4)],[17.0,W(-.62,CY,.48)],
+  [17.5,W(-.55,CY,.42)],[22.5,W(-.55,CY,.42)],[23.0,W(-.6,CY,.42)],[30,W(-.6,CY,.42)]];
+const HL=[[0,W(.52,CY,.42)],[1.0,W(.52,CY,.42)],[1.5,W(.42,1.04,.5)],[2.0,P(1)],[10.6,P(1)],[11.0,W(.12,1.0,.32)],[11.6,W(-.12,CY,.38)],
+  [15.0,W(-.12,CY,.38)],[15.5,W(-.1,CY,.4)],[16.5,W(.08,CY,.52)],[17.5,W(.08,CY,.52)],[18.0,L(.14,.3,.28)],[18.5,L(.2,.7,.05)],
+  [19.5,L(.21,.66,.04)],[20.5,L(.2,.7,.05)],[21.5,L(.21,.64,.05)],[22.0,L(.24,.5,.15)],[22.5,L(.28,.38,.26)],[23.0,W(.58,CY,.42)],[30,W(.58,CY,.42)]];
+
+/* ---------------- pose solver ---------------- */
+const pinCenter=V(0,0,0), pinAxis=V(1,0,0);
+function specWorld(s){
+  if(s.w)return V(s.w[0],s.w[1],s.w[2]);
+  if(s.l)return spine.localToWorld(V(s.l[0],s.l[1],s.l[2]));
+  return pinCenter.clone().addScaledVector(pinAxis,s.p*.2).add(V(0,.025+s.dy,0));
+}
+function handTarget(k,t){const[i,j,f]=seg(k,t);return specWorld(k[i][1]).lerp(specWorld(k[j][1]),f);}
+function place(m,A,B,len){m.position.copy(A);m.quaternion.setFromUnitVectors(DOWN,B.clone().sub(A).normalize());m.scale.set(1,len,1);}
+const tmpQ=new THREE.Quaternion();
+function solveArm(arm,T){
+  const S=new THREE.Vector3();shoulders[arm.s].getWorldPosition(S);
+  const L1=.36,L2=.34;const D=T.clone().sub(S);let d=Math.max(D.length(),.05);
+  const k=d>L1+L2-.002?d/(L1+L2-.002):1;const l1=L1*k,l2=L2*k;const dir=D.normalize();
+  const cosA=clamp((l1*l1+d*d-l2*l2)/(2*l1*d),-1,1),sinA=Math.sqrt(1-cosA*cosA);
+  spine.getWorldQuaternion(tmpQ);
+  const pole=V(arm.s,-.5,-.4).applyQuaternion(tmpQ);
+  const p=pole.addScaledVector(dir,-pole.dot(dir)).normalize();
+  const E=S.clone().addScaledVector(dir,l1*cosA).addScaledVector(p,l1*sinA);
+  place(arm.upper,S,E,l1);place(arm.fore,E,T,l2);
+  arm.elbow.position.copy(E);arm.hand.position.copy(T);arm.hand.quaternion.copy(arm.fore.quaternion);
+}
+
+const camPos=V(0,0,0),camTgt=V(0,0,0);
+function pose(t){
+  t=clamp(t,0,DURATION);
+  const lg=num(K.laugh,t),osc=Math.sin(2*Math.PI*2.5*t);
+  root.position.set(num(K.rootX,t),lg*.008*Math.abs(osc),0);
+  root.rotation.y=num(K.yaw,t);
+  spine.position.y=.004*Math.sin(t*1.6);
+  spine.rotation.set(num(K.spPitch,t)+lg*.03*osc,num(K.spYaw,t),num(K.spRoll,t),'YXZ');
+  head.rotation.set(num(K.hPitch,t)-lg*.07*Math.abs(osc),num(K.hYaw,t),num(K.hRoll,t),'YXZ');
+  const e=Math.max(.12,num(K.eyes,t));eyes.forEach(o=>o.scale.set(1,e,1));
+  const m=num(K.mouth,t)*(1-lg*.3*(1-Math.abs(osc)));mouth.scale.set(1+.45*m,.18+.9*m,1);
+  const tk=num(K.tuck,t);lockL.rotation.set(-.35*tk,0,.25*tk);lockL.position.x=.165+.03*tk;
+  root.updateMatrixWorld(true);
+
+  pinCenter.copy(vec(K.pinC,t));pinAxis.copy(vec(K.pinA,t).normalize());
+  pinG.position.copy(pinCenter);pinG.quaternion.setFromUnitVectors(V(1,0,0),pinAxis);
+  pinSpin.rotation.x=num(K.pinSpin,t);
+
+  solveArm(armR,handTarget(HR,t));
+  solveArm(armL,handTarget(HL,t));
+
+  // camera: steady medium shot, drifts toward the window while she looks out of it
+  const c=num(K.cam,t),asp=camera.aspect,dist=3.0*Math.max(1,1.15/asp);
+  camPos.set(-.45*c,1.45,.2+dist);camTgt.set(-.7*c,1.2,.2);
+  camera.position.copy(camPos);camera.lookAt(camTgt);
+  hud.textContent='t = '+t.toFixed(2)+' s';
+}
+
+/* ---------------- playback / #t= ---------------- */
+const hud=document.getElementById('hud');
+function hashTime(){const m=location.hash.match(/t=([0-9]*\.?[0-9]+)/);return m?clamp(parseFloat(m[1]),0,DURATION):null;}
+let fixedT=hashTime(),start=null;
+addEventListener('hashchange',()=>{fixedT=hashTime();if(fixedT===null)start=null;});
+function resize(){camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);}
+addEventListener('resize',resize);resize();
+function frame(now){
+  let t;
+  if(fixedT!==null)t=fixedT;
+  else{if(start===null)start=now;t=Math.min(DURATION,(now-start)/1000);}
+  pose(t);renderer.render(scene,camera);
+  requestAnimationFrame(frame);
+}
+pose(fixedT!==null?fixedT:0);renderer.render(scene,camera);
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
