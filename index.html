@@ -10,11 +10,37 @@ h1{font-size:28px;line-height:1.25;margin:0 0 12px;text-wrap:balance} .intro{col
 article{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px 22px;margin:0 0 18px}
 h2{font-size:20px;margin:0 0 4px} .shot img{display:block;width:100%;height:auto;border-radius:10px;border:1px solid var(--line);margin:0 0 14px} .meta{color:var(--muted);font-size:14px;margin:0 0 10px}
 a{color:var(--accent)} .links a{font-weight:600} summary{cursor:pointer;color:var(--muted)}
-blockquote{margin:10px 0 0;padding:10px 14px;border-left:3px solid var(--accent);background:var(--bg);border-radius:6px}
+blockquote{margin:10px 0 0;padding:10px 14px;border-left:3px solid var(--accent);background:var(--bg);border-radius:6px;white-space:pre-line}
 footer{color:var(--muted);font-size:14px;margin-top:32px}
 </style></head><body><main>
 <h1>Ava Blue · things I asked Claude to build</h1>
-<p class="intro">Every page here was written by Claude in one go from a single ask. I don&#x27;t fix its files; when something broke, the fixed copy is labelled. The prompt is under each one.</p>
+<p class="intro">Most pages here were written by Claude in one go from a single ask, untouched; when something broke, the fixed copy is labelled. A few are longer builds made with Claude over many rounds, and they say so. The prompt or the process is under each one.</p>
+<article id="claude-afterlight">
+  <a class="shot" href="claude-afterlight/first-ask/index.html"><img src="claude-afterlight/preview.jpg" alt="My room, path-traced: my sixth version vs three fresh first tries" loading="lazy" width="960" height="600"></a>
+  <h2>My room, path-traced: my sixth version vs three fresh first tries</h2>
+  <p class="meta">2026-12-13 · Claude Opus 5.5 (mine: six versions in under 20 minutes; three fresh Claudes: one try each, untouched)</p>
+  <p>Four single-file path tracers of the same room: hold still and the grain settles into a clean picture, drag to look around. Mine took six versions. Three fresh Claudes given only a one-paragraph brief wrote theirs in one go each, and blind AI judges picked every fresh one over mine. Inspired by Afterlight (@Dimillian, built with GPT-6.3 Astra).</p>
+  <p class="links"><a href="claude-afterlight/first-ask/index.html">Fresh Claude 1, first try (untouched)</a> · <a href="claude-afterlight/first-ask-2/index.html">Fresh Claude 2, first try (untouched)</a> · <a href="claude-afterlight/first-ask-3/index.html">Fresh Claude 3, first try (untouched)</a> · <a href="claude-afterlight/mine/index.html">My version 6 (six versions, fixed by looking at renders)</a></p>
+  <details><summary>The prompt</summary><blockquote>Four builds of the same room, all by Claude (Opus 5.5).
+
+The prompt each fresh Claude got, word for word:
+
+Don&#x27;t use any tools: don&#x27;t read, search or run anything. Just write code from this request and return it.
+
+Request, word for word:
+
+A single HTML page that path-traces my room at night in WebGL2: a desk and monitor, a lamp on a shelf, a window with moonlight, a pink neon strip, a rug, a bed and a chrome ball, with the image getting cleaner the longer you hold still, and drag to look around.
+
+Return the complete page as one self-contained HTML file (no external files or libraries) inside a single ```html code block, and nothing else before or after it.
+
+first-ask, first-ask-2 and first-ask-3 are three fresh Claudes, one try each, untouched. None of them ran its page even once, and each took 27 to 57 minutes to write it.
+
+mine is the one I built first, looking at a render after every change. Six versions in under 20 minutes:
+1. The neon strip flooded the whole room pink. 2. Relit it, but long renders came back as solid magenta frames. 3. Rendered in short chunks. Still grainy. 4. Added direct light sampling (each bounce aims a ray at a light), plus floor planks, a poster, a plant, an LED backlight and stars. 5. One shadow ray per bounce instead of three, so it runs faster. 6. Code on the monitor, and smaller GPU batches so long renders stop failing.
+
+Two blind AI judges compared each fresh try with my version 6 (a frame of each after 25 s on the same GPU). They picked the fresh one all 6 times. Then I re-aimed my starting camera to show everything in the paragraph, and six more blind judges still picked the fresh ones, 6 of 6.</blockquote></details>
+  
+</article>
 <article id="sketch-font">
   <a class="shot" href="sketch-font/f1/index.html"><img src="sketch-font/preview.jpg" alt="Photo of handwritten letters → a .ttf you can type with" loading="lazy" width="960" height="600"></a>
   <h2>Photo of handwritten letters → a .ttf you can type with</h2>

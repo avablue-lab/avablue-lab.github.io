@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My Room at Night · WebGL2 Path Tracer</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+canvas.drag{cursor:grabbing}
+#hud{position:fixed;left:12px;bottom:12px;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#c9d2ea;background:rgba(8,10,18,.6);padding:6px 10px;border-radius:6px;pointer-events:none;user-select:none;white-space:pre}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">starting…</div>
+<script>
+"use strict";
+
+// Scene boxes: [x0,y0,z0, x1,y1,z1, material]. Room: x -2.5..2.5, y 0..2.6, z -3..3 (meters)
+const SCENE=[
+  // desk
+  [-1.0,.72,-3.0,  .8,.76,-2.3, 3],
+  [-.98,0,-2.98, -.94,.72,-2.34, 3],
+  [.74,0,-2.98, .78,.72,-2.34, 3],
+  [-.94,.3,-2.98, .74,.72,-2.95, 3],
+  // monitor (stand, neck, housing, screen), keyboard, mouse, mug
+  [-.2,.76,-2.86, 0,.775,-2.68, 4],
+  [-.12,.775,-2.83, -.08,1.0,-2.79, 4],
+  [-.55,.96,-2.79, .35,1.48,-2.75, 4],
+  [-.52,.99,-2.75, .32,1.45,-2.745, 5],
+  [-.38,.76,-2.58, .12,.78,-2.43, 4],
+  [.24,.76,-2.55, .3,.785,-2.47, 4],
+  [-.84,.76,-2.62, -.76,.87,-2.54, 15],
+  // chair
+  [-.42,.44,-2.2, .18,.5,-1.72, 4],
+  [-.42,.5,-1.74, .18,.98,-1.69, 4],
+  [-.15,0,-1.99, -.09,.44,-1.93, 4],
+  // shelf, brackets, books
+  [.7,1.65,-3.0, 2.0,1.68,-2.75, 6],
+  [.8,1.53,-3.0, .82,1.65,-2.8, 4],
+  [1.88,1.53,-3.0, 1.9,1.65,-2.8, 4],
+  [.78,1.68,-2.96, .83,1.92,-2.78, 17],
+  [.84,1.68,-2.96, .88,1.88,-2.79, 18],
+  [.89,1.68,-2.96, .95,1.94,-2.77, 19],
+  [.96,1.68,-2.96, 1.0,1.86,-2.8, 14],
+  // lamp base + stem (the bulb is a sphere in the shader)
+  [1.44,1.68,-2.93, 1.56,1.71,-2.81, 7],
+  [1.49,1.71,-2.88, 1.51,1.79,-2.86, 7],
+  // window frame, mullions, sill
+  [-2.5,1.0,-1.42, -2.45,2.2,-1.38, 9],
+  [-2.5,1.58,-2.2, -2.45,1.62,-.6, 9],
+  [-2.5,.95,-2.3, -2.36,1.0,-.5, 9],
+  [-2.5,2.2,-2.3, -2.46,2.25,-.5, 9],
+  [-2.5,1.0,-2.3, -2.46,2.2,-2.2, 9],
+  [-2.5,1.0,-.6, -2.46,2.2,-.5, 9],
+  // pink neon strip
+  [2.44,1.62,-1.75, 2.47,1.65,.05, 10],
+  // rug
+  [-1.6,0,-1.5, .6,.012,.5, 11],
+  // bed: frame, mattress, blanket, pillow, headboard
+  [1.0,0,-1.9, 2.5,.3,.2, 12],
+  [1.03,.3,-1.88, 2.47,.48,.17, 13],
+  [.98,.25,-1.2, 2.5,.53,.22, 14],
+  [1.35,.48,-1.84, 2.25,.6,-1.5, 13],
+  [1.0,0,-1.98, 2.5,.95,-1.9, 12]
+];
+
+const MAXPX=600000, MAXSPP=8192;
+const cv=document.getElementById('c'), hud=document.getElementById('hud');
+function fail(msg){hud.textContent=msg;hud.style.color='#ff9a9a';throw new Error(msg);}
+const gl=cv.getContext('webgl2',{antialias:false,depth:false,stencil:false,alpha:false,powerPreference:'high-performance'});
+if(!gl) fail('WebGL2 is not available in this browser.');
+if(!gl.getExtension('EXT_color_buffer_float')) fail('This browser/GPU cannot render to float textures (EXT_color_buffer_float missing).');
+
+const VS=`#version 300 es
+void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.-1.,0.,1.);}`;
+
+const PT_FS=`#version 300 es
+precision highp float;
+precision highp int;
+#define NB __NB__
+uniform vec4 uBA[NB];
+uniform vec4 uBB[NB];
+uniform sampler2D uPrev;
+uniform vec2 uRes;
+uniform int uFrame;
+uniform vec3 uPos,uF,uR,uU;
+uniform float uTan;
+out vec4 outColor;
+
+const float PI=3.14159265,TAU=6.28318531;
+const vec3 RMIN=vec3(-2.5,0.,-3.),RMAX=vec3(2.5,2.6,3.);
+const vec4 WIN=vec4(1.,2.2,-2.2,-.6);           // window opening on x=-2.5: y0,y1,z0,z1
+const vec4 BALL=vec4(-.55,.28,-.35,.28);         // chrome ball
+const vec4 BULB=vec4(1.5,1.87,-2.87,.085);       // lamp bulb
+const vec3 MOON=vec3(-.82355,.51060,-.24707);    // direction towards the moon
+const float MCOS=.99955, MOMEGA=.0028274;
+const vec3 MOONE=vec3(.55,.7,1.)*1.8;
+const vec3 LAMP=vec3(1.,.62,.3)*35.;
+const vec3 NEON=vec3(1.,.12,.5)*10.;
+const vec3 N0=vec3(2.44,1.62,-1.75),N1=vec3(2.47,1.65,.05);
+const vec3 S0=vec3(-.52,.99,-2.745);
+const vec2 SS=vec2(.84,.46);
+
+uint seed;
+float rnd(){
+  seed=seed*747796405u+2891336453u;
+  uint w=((seed>>((seed>>28u)+4u))^seed)*277803737u;
+  w=(w>>22u)^w;
+  return float(w)*(1./4294967296.);
+}
+float hash(vec3 p){
+  uvec3 q=uvec3(ivec3(floor(p))+32768);
+  uint h=(q.x*1597334677u)^(q.y*3812015801u)^(q.z*2798796415u);
+  h^=h>>15; h*=2246822519u; h^=h>>13; h*=3266489917u; h^=h>>16;
+  return float(h)*(1./4294967296.);
+}
+void basis(vec3 n,out vec3 t,out vec3 b){
+  float s=n.z>=0.?1.:-1.; float a=-1./(s+n.z); float k=n.x*n.y*a;
+  t=vec3(1.+s*n.x*n.x*a,s*k,-s*n.x); b=vec3(k,s+n.y*n.y*a,-n.y);
+}
+vec3 cosHemi(vec3 n){
+  vec3 t,b; basis(n,t,b);
+  float u=rnd(),ph=TAU*rnd(),r=sqrt(u);
+  return t*(r*cos(ph))+b*(r*sin(ph))+n*sqrt(max(0.,1.-u));
+}
+vec3 rsph(){ float z=2.*rnd()-1.,a=TAU*rnd(),r=sqrt(max(0.,1.-z*z)); return vec3(r*cos(a),r*sin(a),z); }
+vec3 cl(vec3 c,float m){ float l=dot(c,vec3(.2126,.7152,.0722)); return l>m?c*(m/l):c; }
+
+struct Hit{float t;vec3 n;int id;};
+float sph(vec3 ro,vec3 rd,vec4 s){
+  vec3 oc=ro-s.xyz; float b=dot(oc,rd),c=dot(oc,oc)-s.w*s.w,d=b*b-c;
+  if(d<0.) return 1e9;
+  d=sqrt(d); float t=-b-d; if(t>1e-4) return t;
+  t=-b+d; return t>1e-4?t:1e9;
+}
+Hit trace(vec3 ro,vec3 rd){
+  Hit h; h.t=1e9; h.n=vec3(0.,1.,0.); h.id=-1;
+  vec3 iv=1./rd;
+  // room shell (from inside), with a hole for the window
+  vec3 f=max((RMIN-ro)*iv,(RMAX-ro)*iv);
+  float t=min(min(f.x,f.y),f.z);
+  vec3 ax=step(f,f.yzx)*step(f,f.zxy);
+  vec3 p=ro+rd*t;
+  bool win=ax.x>.5&&rd.x<0.&&p.y>WIN.x&&p.y<WIN.y&&p.z>WIN.z&&p.z<WIN.w;
+  if(!win){ h.t=t; h.n=-sign(rd)*ax; h.id=0; }
+  for(int i=0;i<NB;i++){
+    vec4 A=uBA[i],B=uBB[i];
+    vec3 t0=(A.xyz-ro)*iv,t1=(B.xyz-ro)*iv;
+    vec3 mn=min(t0,t1),mx=max(t0,t1);
+    float tn=max(max(mn.x,mn.y),mn.z),tf=min(min(mx.x,mx.y),mx.z);
+    if(tn<=tf&&tn>1e-4&&tn<h.t){ h.t=tn; h.n=-sign(rd)*step(mn.yzx,mn)*step(mn.zxy,mn); h.id=int(A.w+.5); }
+  }
+  float ts=sph(ro,rd,BALL); if(ts<h.t){ h.t=ts; h.n=ro+rd*ts-BALL.xyz; h.id=16; }
+  ts=sph(ro,rd,BULB); if(ts<h.t){ h.t=ts; h.n=ro+rd*ts-BULB.xyz; h.id=8; }
+  return h;
+}
+
+vec3 screenEmit(vec2 uv){
+  vec3 c=vec3(.03,.05,.11);
+  if(uv.y>.92) return vec3(.16,.18,.26)*3.;
+  if(uv.x<.18){
+    c=vec3(.05,.06,.1);
+    float r=floor(uv.y*30.),fy=fract(uv.y*30.);
+    if(fy>.35&&fy<.7&&uv.x>.03&&uv.x<.05+.1*hash(vec3(r,2.,2.))) c=vec3(.5,.55,.7);
+    return c*3.;
+  }
+  float r=floor(uv.y*26.),fy=fract(uv.y*26.),x=uv.x-.2;
+  float ind=floor(hash(vec3(r,1.,1.))*4.)*.05+.02,len=ind+.1+.6*hash(vec3(r,3.,3.));
+  if(fy>.3&&fy<.72&&x>ind&&x<len&&hash(vec3(r,4.,4.))>.15){
+    float k=hash(vec3(floor(x*16.),r,5.));
+    c=k<.3?vec3(.95,.45,.85):k<.6?vec3(.35,.75,1.):k<.8?vec3(.95,.8,.45):vec3(.8,.82,.86);
+  }
+  return c*3.;
+}
+vec3 rug(vec3 p){
+  vec2 q=vec2((p.x+1.6)/2.2,(p.z+1.5)/2.);
+  vec2 e=min(q,1.-q); float edge=min(e.x*2.2,e.y*2.);
+  vec3 cream=vec3(.62,.55,.45),red=vec3(.42,.07,.08),navy=vec3(.1,.14,.26),c;
+  if(edge<.1) c=edge<.04?cream*.8:red;
+  else if(edge<.14) c=cream;
+  else{
+    vec2 g=abs(fract(vec2(q.x*7.,q.y*6.))-.5); float d=g.x+g.y;
+    c=d<.22?navy:(d<.3?red:cream);
+  }
+  return c*(.88+.12*hash(vec3(p.xz*300.,3.)));
+}
+vec3 sky(vec3 d){
+  vec3 c=mix(vec3(.03,.028,.045),vec3(.004,.007,.018),sqrt(clamp(d.y,0.,1.)));
+  float m=max(dot(d,MOON),0.);
+  c+=vec3(.45,.55,.8)*(.06*pow(m,300.)+.01*pow(m,20.));
+  float az=atan(d.z,d.x),bx=floor(az*30.),bh=.02+.17*pow(hash(vec3(bx,5.,5.)),2.);
+  if(d.y<bh){
+    c=vec3(.005,.005,.008);
+    vec2 w=vec2(az*180.,d.y*90.),f=fract(w);
+    if(f.x>.3&&f.x<.7&&f.y>.3&&f.y<.75&&hash(vec3(floor(w),9.))>.8) c=vec3(1.,.72,.4)*.2;
+  } else {
+    float s=hash(d*240.);
+    if(s>.996) c+=vec3(.85,.9,1.)*(s-.996)*150.;
+  }
+  return c;
+}
+
+struct Mat{vec3 a;vec3 e;float s;float r;bool m;};
+Mat getMat(int id,vec3 p,vec3 n){
+  Mat M; M.a=vec3(.5); M.e=vec3(0.); M.s=0.; M.r=0.; M.m=false;
+  switch(id){
+    case 0:
+      if(n.y>.5){ // wooden floor planks
+        float px=p.x/.19,ix=floor(px),pz=(p.z+hash(vec3(ix,0.,7.))*2.)/1.3,row=floor(pz);
+        float hv=hash(vec3(ix,row,1.));
+        vec3 c=mix(vec3(.24,.14,.075),vec3(.4,.25,.14),hv);
+        c*=.82+.18*sin(p.z*23.+hv*40.+sin(p.x*31.)*1.7);
+        float g=max(step(fract(px),.025),step(fract(pz),.006));
+        M.a=c*(1.-.7*g); M.s=.1; M.r=.08;
+      } else if(n.y<-.5) M.a=vec3(.62);
+      else M.a=vec3(.58,.57,.56);
+      break;
+    case 3: M.a=vec3(.3,.18,.1)*(.85+.15*sin(p.x*60.+sin(p.z*9.)*3.)); M.s=.08; M.r=.2; break;
+    case 4: M.a=vec3(.025); M.s=.2; M.r=.25; break;
+    case 5: if(n.z>.5) M.e=screenEmit(vec2((p.x-S0.x)/SS.x,(p.y-S0.y)/SS.y)); else M.a=vec3(.02); break;
+    case 6: M.a=vec3(.42,.28,.16); M.s=.05; M.r=.3; break;
+    case 7: M.a=vec3(.85,.6,.3); M.s=1.; M.r=.25; M.m=true; break;
+    case 8: M.e=LAMP; break;
+    case 9: M.a=vec3(.78); M.s=.05; M.r=.2; break;
+    case 10: M.e=NEON; break;
+    case 11: M.a=rug(p); break;
+    case 12: M.a=vec3(.24,.14,.08); M.s=.06; M.r=.25; break;
+    case 13: M.a=vec3(.72,.71,.69); break;
+    case 14: M.a=vec3(.07,.12,.3); break;
+    case 15: M.a=vec3(.8,.79,.77); M.s=.08; M.r=.05; break;
+    case 16: M.a=vec3(.93,.94,.96); M.s=1.; M.r=0.; M.m=true; break;
+    case 17: M.a=vec3(.45,.06,.05); break;
+    case 18: M.a=vec3(.08,.28,.15); break;
+    case 19: M.a=vec3(.62,.44,.12); break;
+  }
+  return M;
+}
+
+// Next-event estimation: moon, lamp bulb, neon tube, monitor screen
+vec3 direct(vec3 o,vec3 n){
+  vec3 s=vec3(0.),t,b,d,w,wi; float c,ct,st,ph,d2;
+  // moonlight (small cone), only reachable through the window
+  basis(MOON,t,b); ct=1.-rnd()*(1.-MCOS); st=sqrt(max(0.,1.-ct*ct)); ph=TAU*rnd();
+  wi=t*(cos(ph)*st)+b*(sin(ph)*st)+MOON*ct; c=dot(n,wi);
+  if(c>0.){
+    vec3 q=o+wi*((RMIN.x-o.x)/wi.x);
+    if(q.y>WIN.x&&q.y<WIN.y&&q.z>WIN.z&&q.z<WIN.w&&trace(o,wi).id<0) s+=MOONE*c;
+  }
+  // lamp bulb: uniform cone sampling of the sphere
+  d=BULB.xyz-o; d2=dot(d,d); w=d*inversesqrt(d2);
+  float sn=BULB.w*BULB.w/d2,omc=sn/(1.+sqrt(max(0.,1.-sn)));
+  basis(w,t,b); ct=1.-rnd()*omc; st=sqrt(max(0.,1.-ct*ct)); ph=TAU*rnd();
+  wi=t*(cos(ph)*st)+b*(sin(ph)*st)+w*ct; c=dot(n,wi);
+  if(c>0.&&trace(o,wi).id==8) s+=LAMP*(c*TAU*omc);
+  // neon tube treated as a thin glowing bar
+  d=mix(N0,N1,vec3(rnd(),rnd(),rnd()))-o; d2=dot(d,d); wi=d*inversesqrt(d2); c=dot(n,wi);
+  if(c>0.){
+    vec3 aw=abs(wi); float pa=.054*(aw.x+aw.y)+.0009*aw.z;
+    if(trace(o,wi).id==10) s+=NEON*(c*pa/max(d2,.003));
+  }
+  // monitor screen (front face only)
+  vec2 su=vec2(rnd(),rnd()); d=S0+vec3(su*SS,0.)-o; d2=dot(d,d); wi=d*inversesqrt(d2); c=dot(n,wi);
+  float cl2=-wi.z;
+  if(c>0.&&cl2>0.&&trace(o,wi).id==5) s+=screenEmit(su)*(c*cl2*SS.x*SS.y/max(d2,.01));
+  return s;
+}
+
+void main(){
+  ivec2 px=ivec2(gl_FragCoord.xy);
+  seed=uint(px.x)*1973u+uint(px.y)*9277u+uint(uFrame)*26699u+1u; rnd(); rnd();
+  vec2 uv=(2.*(gl_FragCoord.xy-.5+vec2(rnd(),rnd()))-uRes)/uRes.y;
+  vec3 ro=uPos,rd=normalize(uF+(uR*uv.x+uU*uv.y)*uTan);
+  vec3 L=vec3(0.),tp=vec3(1.); bool spec=true;
+  for(int b=0;b<5;b++){
+    Hit h=trace(ro,rd);
+    if(h.id<0){
+      vec3 c=sky(rd);
+      if(spec&&dot(rd,MOON)>MCOS) c+=MOONE/MOMEGA;
+      L+=cl(tp*c,b==0?1e9:8.); break;
+    }
+    vec3 p=ro+rd*h.t,n=normalize(h.n); if(dot(n,rd)>0.) n=-n;
+    Mat m=getMat(h.id,p,n);
+    if(m.e.r+m.e.g+m.e.b>0.){ if(spec) L+=cl(tp*m.e,b==0?1e9:8.); break; }
+    ro=p+n*1e-3;
+    if(rnd()<m.s){
+      vec3 r=reflect(rd,n); rd=normalize(r+m.r*rsph()); if(dot(rd,n)<=0.) rd=r;
+      if(m.m) tp*=m.a; spec=true;
+    } else {
+      L+=cl(tp*m.a*(1./PI)*direct(ro,n),8.);
+      rd=cosHemi(n); tp*=m.a; spec=false;
+    }
+    if(b>1){ float q=max(tp.r,max(tp.g,tp.b)); if(rnd()>q) break; tp/=q; }
+  }
+  vec4 prev=uFrame>0?texelFetch(uPrev,px,0):vec4(0.);
+  outColor=prev+vec4(L,1.);
+}`;
+
+const DISP_FS=`#version 300 es
+precision highp float;
+uniform sampler2D uAcc;
+uniform float uExp;
+out vec4 outColor;
+vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
+void main(){
+  vec4 s=texelFetch(uAcc,ivec2(gl_FragCoord.xy),0);
+  vec3 c=s.rgb/max(s.a,1.)*uExp;
+  c=pow(aces(c),vec3(1./2.2));
+  float d=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)/255.;
+  outColor=vec4(c+d,1.);
+}`;
+
+function compile(type,src){
+  const s=gl.createShader(type); gl.shaderSource(s,src); gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)) fail('Shader error:\n'+gl.getShaderInfoLog(s));
+  return s;
+}
+function program(fs){
+  const p=gl.createProgram();
+  gl.attachShader(p,compile(gl.VERTEX_SHADER,VS));
+  gl.attachShader(p,compile(gl.FRAGMENT_SHADER,fs));
+  gl.linkProgram(p);
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS)) fail('Link error:\n'+gl.getProgramInfoLog(p));
+  return p;
+}
+const pt=program(PT_FS.replace('__NB__',String(SCENE.length)));
+const disp=program(DISP_FS);
+const loc=(p,names)=>Object.fromEntries(names.map(n=>[n,gl.getUniformLocation(p,n)]));
+const uP=loc(pt,['uBA','uBB','uPrev','uRes','uFrame','uPos','uF','uR','uU','uTan']);
+const uD=loc(disp,['uAcc','uExp']);
+gl.bindVertexArray(gl.createVertexArray());
+{
+  const A=new Float32Array(SCENE.length*4),B=new Float32Array(SCENE.length*4);
+  SCENE.forEach((s,i)=>{A.set([s[0],s[1],s[2],s[6]],i*4);B.set([s[3],s[4],s[5],0],i*4);});
+  gl.useProgram(pt); gl.uniform4fv(uP.uBA,A); gl.uniform4fv(uP.uBB,B); gl.uniform1i(uP.uPrev,0);
+  gl.useProgram(disp); gl.uniform1i(uD.uAcc,0);
+}
+
+let W=0,H=0,frame=0,cur=0,tex=[],fb=[];
+function makeTargets(){
+  tex.forEach(t=>gl.deleteTexture(t)); fb.forEach(f=>gl.deleteFramebuffer(f)); tex=[]; fb=[];
+  for(let i=0;i<2;i++){
+    const t=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,t);
+    gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA32F,W,H);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    const f=gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER,f);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);
+    if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE) fail('Float framebuffer is not supported here.');
+    gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT);
+    tex.push(t); fb.push(f);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+}
+function resize(){
+  const w=innerWidth,h=innerHeight,s=Math.min(1,Math.sqrt(MAXPX/(w*h)));
+  const nw=Math.max(1,Math.round(w*s)),nh=Math.max(1,Math.round(h*s));
+  if(nw===W&&nh===H) return;
+  W=nw; H=nh; cv.width=W; cv.height=H; makeTargets(); frame=0;
+}
+addEventListener('resize',resize);
+resize();
+
+// Camera: fixed position near the door, drag to look around
+const POS=[0.35,1.45,2.6], TAN=Math.tan(30*Math.PI/180);
+let yaw=-0.12,pitch=-0.12,exposure=2.0,dragging=false,lx=0,ly=0;
+cv.addEventListener('pointerdown',e=>{dragging=true;lx=e.clientX;ly=e.clientY;cv.setPointerCapture(e.pointerId);cv.classList.add('drag');});
+cv.addEventListener('pointermove',e=>{
+  if(!dragging) return;
+  const dx=e.clientX-lx,dy=e.clientY-ly; lx=e.clientX; ly=e.clientY;
+  if(!dx&&!dy) return;
+  const k=2*Math.atan(TAN)/innerHeight;
+  yaw-=dx*k;
+  pitch=Math.max(-1.45,Math.min(1.45,pitch+dy*k));
+  frame=0;
+});
+const endDrag=()=>{dragging=false;cv.classList.remove('drag');};
+cv.addEventListener('pointerup',endDrag);
+cv.addEventListener('pointercancel',endDrag);
+cv.addEventListener('wheel',e=>{e.preventDefault();exposure=Math.max(.1,Math.min(20,exposure*Math.exp(-e.deltaY*.0015)));},{passive:false});
+
+function loop(){
+  requestAnimationFrame(loop);
+  if(frame<MAXSPP){
+    const cp=Math.cos(pitch),sp=Math.sin(pitch),cy=Math.cos(yaw),sy=Math.sin(yaw);
+    gl.useProgram(pt);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,fb[1-cur]); gl.viewport(0,0,W,H);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,tex[cur]);
+    gl.uniform2f(uP.uRes,W,H); gl.uniform1i(uP.uFrame,frame);
+    gl.uniform3fv(uP.uPos,POS);
+    gl.uniform3f(uP.uF,cp*sy,sp,-cp*cy);
+    gl.uniform3f(uP.uR,cy,0,sy);
+    gl.uniform3f(uP.uU,-sy*sp,cp,cy*sp);
+    gl.uniform1f(uP.uTan,TAN);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    cur=1-cur; frame++;
+  }
+  gl.useProgram(disp);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.viewport(0,0,W,H);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,tex[cur]);
+  gl.uniform1f(uD.uExp,exposure);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  hud.textContent=`${frame} samples/pixel${frame>=MAXSPP?' (done)':''}  ·  ${W}×${H}\ndrag to look around  ·  scroll for exposure (${exposure.toFixed(2)})`;
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ava's room, path-traced in your browser</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #05060a; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  #hud { position: fixed; left: 16px; bottom: 14px; color: #cfd6ff; font: 500 13px/1.45 ui-sans-serif, system-ui, -apple-system, sans-serif;
+         text-shadow: 0 1px 2px #000; pointer-events: none; opacity: .85; }
+  #hud b { color: #fff; }
+  .clean #hud { display: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><b>Ava's room, path-traced live</b> · every bounce of light computed in your browser<br>
+  <span id="n">0</span> samples per pixel · drag to look around · scroll to move closer</div>
+<script id="trace" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+uniform vec2 uRes;
+uniform uint uSeed;
+uniform int uSpp;
+uniform vec3 uEye, uAt;
+uniform float uFov;
+uniform sampler2D uPrev;
+uniform float uBlend;
+out vec4 outColor;
+
+// Materials: albedo + emission + kind (0 diffuse, 1 mirror, 2 glossy floor)
+const int NM = 21;
+const vec3 ALB[NM] = vec3[NM](
+  vec3(.74,.73,.70), vec3(.46,.30,.19), vec3(.26,.17,.11), vec3(.04,.04,.05),
+  vec3(0.), vec3(.36,.17,.47), vec3(.56,.07,.09), vec3(.86,.86,.86),
+  vec3(.82,.62,.12), vec3(.10,.50,.52), vec3(.84,.33,.10), vec3(0.),
+  vec3(0.), vec3(.92,.92,.95), vec3(.30,.30,.33), vec3(.14,.17,.26),
+  vec3(.7), vec3(0.), vec3(.55,.27,.15), vec3(.10,.36,.12), vec3(.08,.36,.42));
+const vec3 EMI[NM] = vec3[NM](
+  vec3(0.), vec3(0.), vec3(0.), vec3(0.),
+  vec3(.30,.70,1.)*4.2, vec3(0.), vec3(0.), vec3(0.),
+  vec3(0.), vec3(0.), vec3(0.), vec3(1.,.52,.20)*18.,
+  vec3(1.,.12,.60)*2.6, vec3(0.), vec3(0.), vec3(0.),
+  vec3(0.), vec3(.15,.55,1.)*3.2, vec3(0.), vec3(0.), vec3(0.));
+const int KIND[NM] = int[NM](0,2,0,0, 0,0,0,0, 0,0,0,0, 0,1,0,0, 0,0,0,0,0);
+const int M_SCREEN = 4, M_LAMP = 11, M_NEON = 12, M_FLOOR = 1, M_POSTER = 16;
+
+// The room: boxes (min, max, material). Metres; y is up, the window is in the back wall (z = -3).
+const int NB = 38;
+const vec3 BMIN[NB] = vec3[NB](
+  vec3(-3.1,-.1,-3.1), vec3(-3.1,3.,-3.1), vec3(-3.1,0.,-3.1), vec3(3.,0.,-3.1), vec3(-3.1,0.,3.),
+  vec3(-3.1,0.,-3.1), vec3(-3.1,2.4,-3.1), vec3(-3.1,1.,-3.1), vec3(2.2,1.,-3.1),
+  vec3(1.27,1.,-3.08), vec3(.4,1.67,-3.08),
+  vec3(-3.,.74,-2.6), vec3(-3.,0.,-2.6), vec3(-2.26,0.,-2.6), vec3(-3.,0.,-.84), vec3(-2.26,0.,-.84),
+  vec3(-2.82,.78,-1.75), vec3(-2.88,.95,-2.15), vec3(-2.82,.98,-2.11), vec3(-2.62,.78,-1.95),
+  vec3(-2.2,.45,-1.9), vec3(-1.76,.45,-1.9), vec3(-1.99,0.,-1.69),
+  vec3(1.6,0.,-.6), vec3(2.3,.45,-.5),
+  vec3(-1.3,0.,-1.6),
+  vec3(-2.6,1.6,-3.), vec3(-2.5,1.64,-2.95), vec3(-2.36,1.64,-2.95), vec3(-2.24,1.64,-2.95), vec3(-1.7,1.64,-2.95),
+  vec3(2.94,2.6,-2.4),
+  vec3(-1.1,1.64,-2.92), vec3(-.1,0.,-2.9),
+  vec3(-3.,1.2,.25), vec3(-2.995,1.02,-2.2), vec3(2.3,0.,-2.72), vec3(1.6,.45,.15));
+const vec3 BMAX[NB] = vec3[NB](
+  vec3(3.1,0.,3.1), vec3(3.1,3.1,3.1), vec3(-3.,3.,3.1), vec3(3.1,3.,3.1), vec3(3.1,3.,3.1),
+  vec3(3.1,1.,-3.), vec3(3.1,3.,-3.), vec3(.4,2.4,-3.), vec3(3.1,2.4,-3.),
+  vec3(1.33,2.4,-3.02), vec3(2.2,1.73,-3.02),
+  vec3(-2.2,.78,-.8), vec3(-2.96,.74,-2.56), vec3(-2.22,.74,-2.56), vec3(-2.96,.74,-.8), vec3(-2.22,.74,-.8),
+  vec3(-2.76,.98,-1.65), vec3(-2.82,1.42,-1.25), vec3(-2.81,1.39,-1.29), vec3(-2.46,.80,-1.45),
+  vec3(-1.7,.5,-1.4), vec3(-1.7,1.12,-1.4), vec3(-1.93,.45,-1.61),
+  vec3(3.,.45,1.6), vec3(2.92,.62,.12),
+  vec3(1.2,.012,.9),
+  vec3(-.8,1.64,-2.7), vec3(-2.4,1.9,-2.75), vec3(-2.26,1.95,-2.75), vec3(-2.08,1.86,-2.75), vec3(-1.5,1.98,-2.73),
+  vec3(3.,2.65,.4),
+  vec3(-.9,1.66,-2.8), vec3(.3,.42,-2.62),
+  vec3(-2.98,2.25,1.65), vec3(-2.985,1.4,-1.2), vec3(2.72,.36,-2.3), vec3(3.,.52,1.6));
+const int BMAT[NB] = int[NB](
+  1,0,0,0,0,
+  0,0,0,0,
+  3,3,
+  2,3,3,3,3,
+  3,3,4,14,
+  15,15,3,
+  5,7,
+  6,
+  2,8,9,10,8,
+  12,
+  3,9,
+  16,17,18,20);
+
+const int NS = 6;
+const vec4 SPH[NS] = vec4[NS](vec4(-1.,1.80,-2.85,.14), vec4(.55,.26,.25,.26), vec4(.1,.6,-2.76,.16),
+                              vec4(2.5,.62,-2.5,.27), vec4(2.36,.86,-2.42,.19), vec4(2.63,.9,-2.6,.17));
+const int SMAT[NS] = int[NS](11,13,9,19,19,19);
+
+const vec3 MOON_DIR = normalize(vec3(.34,.42,-1.));
+const vec3 MOON = vec3(.55,.68,1.)*3.6;
+
+uint hashU(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
+float rnd(inout uint s) { s = hashU(s); return float(s) / 4294967296.0; }
+float hash1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
+
+struct Hit { float t; vec3 n; int m; };
+
+bool scene(vec3 ro, vec3 rd, out Hit h) {
+  h.t = 1e9; h.m = -1;
+  vec3 inv = 1. / rd;
+  for (int i = 0; i < NB; i++) {
+    vec3 t0 = (BMIN[i] - ro) * inv, t1 = (BMAX[i] - ro) * inv;
+    vec3 tn = min(t0, t1), tf = max(t0, t1);
+    float a = max(max(tn.x, tn.y), tn.z), b = min(min(tf.x, tf.y), tf.z);
+    if (b >= max(a, 0.) && a > 1e-4 && a < h.t) {
+      vec3 nn = -sign(rd) * step(tn.yzx, tn.xyz) * step(tn.zxy, tn.xyz);
+      if (dot(nn, nn) > .5) { h.t = a; h.m = BMAT[i]; h.n = normalize(nn); }
+    }
+  }
+  for (int i = 0; i < NS; i++) {
+    vec3 oc = ro - SPH[i].xyz;
+    float b = dot(oc, rd), c = dot(oc, oc) - SPH[i].w * SPH[i].w, d = b * b - c;
+    if (d > 0.) {
+      float t = -b - sqrt(d);
+      if (t > 1e-4 && t < h.t) { h.t = t; h.m = SMAT[i]; h.n = (ro + rd * t - SPH[i].xyz) / SPH[i].w; }
+    }
+  }
+  return h.m >= 0;
+}
+
+// Surface colour, with a little procedural detail: floor planks and the poster's sunset
+vec3 albedo(int m, vec3 p) {
+  if (m == M_FLOOR) {
+    float row = floor(p.z / .19), f = fract(p.z / .19);
+    float seam = fract((p.x + hash1(row) * 3.) / 1.3);
+    float tone = .78 + .38 * hash1(row + 17.) + .06 * sin(p.x * 23. + row);
+    return ALB[m] * tone * (f < .035 || seam < .008 ? .45 : 1.);
+  }
+  if (m == M_POSTER) {
+    float y = (p.y - 1.2) / 1.05, z = (p.z - .25) / 1.4;
+    vec3 c = mix(vec3(.95,.45,.25), vec3(.25,.10,.45), y);
+    float d = length(vec2((z - .5) * 1.4, y - .42));
+    c = mix(c, vec3(1.,.82,.35), smoothstep(.2, .17, d));
+    if (y < .3) c = mix(vec3(.06,.05,.12), c, smoothstep(.0, .3, y) * .3 + .1 * step(.5, fract(z * 9.)));
+    return c * .9;
+  }
+  return ALB[m];
+}
+
+vec3 screenEmit(vec3 p) {
+  float u = clamp((p.z + 2.11) / .82, 0., 1.), v = clamp((p.y - .98) / .41, 0., 1.);
+  float line = floor(v * 15.), x = fract(v * 15.);
+  float indent = .06 + .07 * floor(hash1(line + 9.) * 4.), len = .15 + .55 * hash1(line + 3.);
+  bool on = x > .38 && u > indent && u < indent + len && line < 13.;
+  vec3 ink = hash1(line + 21.) > .62 ? vec3(1.,.45,.78) : (hash1(line + 33.) > .5 ? vec3(.45,.95,.75) : vec3(.55,.8,1.));
+  return on ? ink * 5. : vec3(.05,.11,.26) * 3.2;
+}
+
+vec3 sky(vec3 d, bool camera) {
+  vec3 c = mix(vec3(.010,.016,.045), vec3(.05,.08,.19), clamp(d.y * .8 + .4, 0., 1.)) * 1.4;
+  if (camera) {
+    if (dot(d, MOON_DIR) > .9996) c += vec3(6.,6.4,7.);
+    vec3 g = floor(d * 420.);
+    if (hash1(dot(g, vec3(1.,57.,113.))) > .9975) c += vec3(1.6);
+  }
+  return c;
+}
+
+vec3 cosDir(vec3 n, inout uint s) {
+  float u = rnd(s), v = rnd(s);
+  float r = sqrt(u), a = 6.2831853 * v;
+  vec3 t = normalize(abs(n.y) < .99 ? cross(n, vec3(0,1,0)) : cross(n, vec3(1,0,0)));
+  vec3 b = cross(n, t);
+  return normalize(t * (r * cos(a)) + b * (r * sin(a)) + n * sqrt(1. - u));
+}
+
+// Next-event estimation: one shadow ray to each small light (lamp, monitor, neon) at every diffuse bounce
+vec3 direct(vec3 p, vec3 n, inout uint s) {
+  vec3 L = vec3(0.);
+  Hit h;
+  float pick = rnd(s);                     // one shadow ray per bounce: lamp 45%, monitor 35%, neon 20%
+  if (pick < .45) { vec3 C = SPH[0].xyz; float R = SPH[0].w; vec3 w = C - p; float d2 = dot(w, w);
+    float cmax = sqrt(max(0., 1. - R * R / d2));
+    float u = rnd(s), v = rnd(s), ct = 1. - u * (1. - cmax), st = sqrt(max(0., 1. - ct * ct)), ph = 6.2831853 * v;
+    vec3 wz = normalize(w), wx = normalize(abs(wz.y) < .99 ? cross(wz, vec3(0,1,0)) : cross(wz, vec3(1,0,0))), wy = cross(wz, wx);
+    vec3 dir = normalize(wx * (st * cos(ph)) + wy * (st * sin(ph)) + wz * ct);
+    float cn = dot(n, dir);
+    if (cn > 0. && scene(p, dir, h) && h.m == M_LAMP) L += EMI[M_LAMP] * cn * 2. * (1. - cmax) / .45;
+  }
+  else if (pick < .80) { vec3 q = vec3(-2.81, mix(.98, 1.39, rnd(s)), mix(-2.11, -1.29, rnd(s)));
+    vec3 w = q - p; float d2 = dot(w, w), dist = sqrt(d2); vec3 dir = w / dist;
+    float cn = dot(n, dir), cl = -dir.x;
+    if (cn > 0. && cl > 0. && (!scene(p, dir, h) || h.m == M_SCREEN || h.t > dist - 2e-3))
+      L += screenEmit(q) * cn * cl * (.41 * .82) / (d2 * 3.14159265) / .35;
+  }
+  else { vec3 q = vec3(2.94, mix(2.6, 2.65, rnd(s)), mix(-2.4, .4, rnd(s)));
+    vec3 w = q - p; float d2 = dot(w, w), dist = sqrt(d2); vec3 dir = w / dist;
+    float cn = dot(n, dir), cl = dir.x;
+    if (cn > 0. && cl > 0. && (!scene(p, dir, h) || h.m == M_NEON || h.t > dist - 2e-3))
+      L += EMI[M_NEON] * cn * cl * (.05 * 2.8) / (d2 * 3.14159265) / .20;
+  }
+  return L;
+}
+
+vec3 trace(vec3 ro, vec3 rd, inout uint s) {
+  vec3 acc = vec3(0.), thr = vec3(1.);
+  bool spec = true;                       // camera rays and mirror bounces see lights directly
+  for (int bounce = 0; bounce < 5; bounce++) {
+    Hit h;
+    if (!scene(ro, rd, h)) { acc += thr * sky(rd, bounce == 0); break; }
+    vec3 e = h.m == M_SCREEN ? screenEmit(ro + rd * h.t) : EMI[h.m];
+    if (e.x + e.y + e.z > 0.) {
+      bool sampled = h.m == M_LAMP || h.m == M_SCREEN || h.m == M_NEON;
+      if (spec || !sampled) acc += thr * e;   // sampled lights were already counted by direct()
+      break;
+    }
+    vec3 p = ro + rd * h.t, n = h.n;
+    if (dot(n, rd) > 0.) n = -n;
+    ro = p + n * 1e-3;
+    if (KIND[h.m] == 1) { rd = reflect(rd, n); thr *= ALB[h.m]; spec = true; continue; }
+    vec3 alb = albedo(h.m, p);
+    float nl = dot(n, MOON_DIR);
+    Hit sh;
+    if (nl > 0. && !scene(ro, MOON_DIR, sh)) acc += thr * alb * MOON * nl;
+    acc += thr * alb * direct(ro, n, s);
+    if (KIND[h.m] == 2 && rnd(s) < .14) {
+      rd = normalize(reflect(rd, n) + .06 * (vec3(rnd(s), rnd(s), rnd(s)) - .5));
+      thr *= vec3(.85); spec = true;
+    } else {
+      rd = cosDir(n, s); thr *= alb; spec = false;
+    }
+    if (bounce > 1) { float q = max(thr.r, max(thr.g, thr.b)); if (rnd(s) > q) break; thr /= q; }
+  }
+  return acc;
+}
+
+void main() {
+  uint s = hashU(uint(gl_FragCoord.x) * 1973u + uint(gl_FragCoord.y) * 9277u + uSeed * 26699u);
+  vec3 f = normalize(uAt - uEye), r = normalize(cross(f, vec3(0,1,0))), u = cross(r, f);
+  float k = tan(radians(uFov) * .5);
+  vec3 sum = vec3(0.);
+  for (int i = 0; i < uSpp; i++) {
+    vec2 px = (gl_FragCoord.xy + vec2(rnd(s), rnd(s)) - .5 * uRes) / uRes.y;
+    vec3 rd = normalize(f + (px.x * r + px.y * u) * 2. * k);
+    vec3 c = trace(uEye, rd, s);
+    sum += min(c, vec3(8.));    // tame fireflies from the small lamp and the thin neon
+  }
+  vec3 prev = texelFetch(uPrev, ivec2(gl_FragCoord.xy), 0).rgb;
+  outColor = vec4(mix(prev, sum / float(uSpp), uBlend), 1.);
+}
+</script>
+<script id="show" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+uniform sampler2D uAcc;
+uniform float uExp;
+out vec4 outColor;
+vec3 aces(vec3 x) { return clamp((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14), 0., 1.); }
+void main() {
+  vec3 c = texelFetch(uAcc, ivec2(gl_FragCoord.xy), 0).rgb * uExp;
+  outColor = vec4(pow(aces(c), vec3(1. / 2.2)), 1.);
+}
+</script>
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true, antialias: false });
+  if (!gl || !gl.getExtension('EXT_color_buffer_float')) { document.getElementById('hud').textContent = 'This needs WebGL2 with float textures.'; return; }
+  const vs = '#version 300 es\nvoid main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0.,1.);}';
+  function program(fsId) {
+    const p = gl.createProgram();
+    for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, document.getElementById(fsId).textContent]]) {
+      const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+      gl.attachShader(p, sh);
+    }
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < n; i++) { const name = gl.getActiveUniform(p, i).name; u[name] = gl.getUniformLocation(p, name); }
+    return { p, u };
+  }
+  const T = program('trace'), S = program('show');
+  gl.bindVertexArray(gl.createVertexArray());
+
+  let W = 0, H = 0, tex = [], fbo = [], cur = 0, samples = 0;
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = Math.max(1, Math.round(innerWidth * dpr)); H = Math.max(1, Math.round(innerHeight * dpr));
+    canvas.width = W; canvas.height = H;
+    tex.forEach(t => gl.deleteTexture(t)); fbo.forEach(f => gl.deleteFramebuffer(f)); tex = []; fbo = [];
+    for (let i = 0; i < 2; i++) {
+      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, W, H, 0, gl.RGBA, gl.FLOAT, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+      tex.push(t); fbo.push(f);
+    }
+    samples = 0;
+  }
+
+  // Camera: orbit around a target
+  const cam = { yaw: 0.62, pitch: -0.07, dist: 4.4, at: [-0.5, 1.25, -1.7], fov: 60 };
+  function eyeOf(c) {
+    const cp = Math.cos(c.pitch);
+    return [c.at[0] + c.dist * Math.sin(c.yaw) * cp, c.at[1] - c.dist * Math.sin(c.pitch), c.at[2] + c.dist * Math.cos(c.yaw) * cp];
+  }
+  function clampEye(e) { return [Math.min(2.85, Math.max(-2.85, e[0])), Math.min(2.85, Math.max(0.15, e[1])), Math.min(2.85, Math.max(-2.85, e[2]))]; }
+
+  function pass(c, spp, seed) {
+    const eye = clampEye(eyeOf(c));
+    gl.useProgram(T.p);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo[1 - cur]);
+    gl.viewport(0, 0, W, H);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex[cur]);
+    gl.uniform1i(T.u.uPrev, 0);
+    gl.uniform2f(T.u.uRes, W, H);
+    gl.uniform1ui(T.u.uSeed, seed >>> 0);
+    gl.uniform1i(T.u.uSpp, spp);
+    gl.uniform3fv(T.u.uEye, eye); gl.uniform3fv(T.u.uAt, c.at); gl.uniform1f(T.u.uFov, c.fov);
+    gl.uniform1f(T.u.uBlend, spp / (samples + spp));
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    cur = 1 - cur; samples += spp;
+  }
+  function show() {
+    gl.useProgram(S.p);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, W, H);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex[cur]);
+    gl.uniform1i(S.u.uAcc, 0); gl.uniform1f(S.u.uExp, 1.55);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    document.getElementById('n').textContent = samples;
+  }
+
+  // #t=<seconds>: a deterministic tour for the recorder (each frame renders its own samples from scratch)
+  const hash = new URLSearchParams(location.hash.slice(1));
+  if (hash.has('t') || hash.has('clean')) document.documentElement.classList.add('clean');
+  if (hash.has('t')) {
+    const t = parseFloat(hash.get('t')) || 0;
+    const shotA = { yaw: 0.62, pitch: -0.07, dist: 4.4, at: [-0.5, 1.25, -1.7], fov: 60 };
+    const shotB = { yaw: 1.32, pitch: -0.05, dist: 1.9, at: [-2.5, 1.12, -1.7], fov: 55 };
+    let c, n;
+    if (t < 4) { c = shotA; n = Math.min(256, Math.floor(Math.pow(2, t * 2.1))); }
+    else if (t < 7) { c = shotB; n = Math.min(256, Math.floor(Math.pow(2, (t - 4) * 2.8))); }
+    else { const k = Math.min(1, (t - 7) / 3), e = k * k * (3 - 2 * k);
+           c = { yaw: 0.72 + 0.62 * e, pitch: -0.13 + 0.05 * e, dist: 4.6 - 0.9 * e, at: [-0.9 + 0.5 * e, 1.15, -1.3 - 0.4 * e], fov: 62 };
+           n = 160; }
+    resize();
+    // Render in short chunks: one long blocking render makes headless Chromium shoot before the frame is presented.
+    // Small GPU batches (8 samples, finished one at a time): a long batch trips the GPU watchdog and loses the context.
+    const N = Math.max(1, n), step = 8;
+    let done = 0, i = 0;
+    (function chunk() {
+      const k = Math.min(step, N - done); pass(c, k, 7919 * i + 1); done += k; i++;
+      gl.finish();
+      if (done < N) setTimeout(chunk, 0); else show();
+    })();
+    return;
+  }
+
+  // Interactive: progressive accumulation; any camera move restarts it
+  resize(); addEventListener('resize', resize);
+  let drag = null;
+  canvas.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointerup', () => { drag = null; });
+  canvas.addEventListener('pointermove', e => {
+    if (!drag) return;
+    cam.yaw -= (e.clientX - drag[0]) * 0.005; cam.pitch = Math.max(-0.7, Math.min(0.5, cam.pitch + (e.clientY - drag[1]) * 0.004));
+    drag = [e.clientX, e.clientY]; samples = 0;
+  });
+  canvas.addEventListener('wheel', e => { e.preventDefault(); cam.dist = Math.max(1.2, Math.min(6, cam.dist * (1 + Math.sign(e.deltaY) * 0.08))); samples = 0; }, { passive: false });
+  let seed = 1;
+  function frame() {
+    const spp = samples === 0 ? 1 : 2;
+    if (samples < 4096) pass(cam, spp, seed++);
+    show();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

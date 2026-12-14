@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My Room at Night (WebGL2 path tracer)</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+canvas{display:block;width:100vw;height:100vh;touch-action:none;cursor:grab}
+canvas.drag{cursor:grabbing}
+#hud{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;color:#d9c6e6;opacity:.8;pointer-events:none;text-shadow:0 1px 3px #000;white-space:pre}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">loading…</div>
+
+<script type="x-shader/x-vertex" id="vs">
+#version 300 es
+void main(){
+  vec2 p = vec2(float((gl_VertexID<<1)&2), float(gl_VertexID&2));
+  gl_Position = vec4(p*2.0-1.0, 0.0, 1.0);
+}
+</script>
+
+<script type="x-shader/x-fragment" id="pt">
+#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D uPrev;
+uniform vec2 uRes;
+uniform int uFrame;
+uniform int uSeed;
+uniform vec3 uPos, uR, uU, uF;
+uniform float uTan;
+out vec4 o;
+
+#define PI 3.14159265
+
+#define M_WALL 0
+#define M_FLOOR 1
+#define M_CEIL 2
+#define M_DESK 3
+#define M_METAL 4
+#define M_SCREEN 5
+#define M_NEON 6
+#define M_LAMP 7
+#define M_CHROME 8
+#define M_RUG 9
+#define M_BED 10
+#define M_SHEET 11
+#define M_PILLOW 12
+#define M_FRAME 13
+#define M_SHELF 14
+#define M_KEYB 15
+#define M_WINDOW 16
+#define M_DUVET 17
+#define M_BOOK 18
+#define M_CHAIR 19
+#define M_CURTAIN 20
+
+const vec3 RMIN = vec3(-3.0, 0.0, -3.0);
+const vec3 RMAX = vec3( 3.0, 2.7,  3.0);
+const vec4 WIN  = vec4(-1.9, 0.98, -0.5, 2.2);           // window hole x0,y0,x1,y1 on back wall
+const vec3 MOON = vec3(0.19612, 0.58835, -0.78446);      // direction towards the moon
+const float MOONCOS = 0.9994;
+const vec3 MOONE = vec3(0.55, 0.68, 1.0) * 2.2;          // moon irradiance
+const vec4 LAMP = vec4(-2.82, 1.73, 0.48, 0.13);         // globe lamp on the shelf
+const vec3 LAMPLE = vec3(1.0, 0.6, 0.28) * 30.0;
+const vec4 BALL = vec4(0.15, 0.33, -0.55, 0.33);         // chrome ball
+const vec3 NMIN = vec3(0.3, 2.12, -2.96);                // pink neon strip
+const vec3 NMAX = vec3(2.7, 2.15, -2.93);
+const vec3 NEONLE = vec3(1.0, 0.1, 0.55) * 14.0;
+const float NEONA = 0.288;                               // area of the 4 long faces
+
+#define NB 37
+const vec3 BMIN[NB] = vec3[NB](
+  vec3(0.4,0.72,-3.0), vec3(0.45,0.0,-2.95), vec3(2.49,0.0,-2.95), vec3(0.45,0.0,-2.41), vec3(2.49,0.0,-2.41),
+  vec3(1.35,0.76,-2.88), vec3(1.47,0.775,-2.85), vec3(0.95,1.0,-2.82), vec3(0.98,1.03,-2.77), vec3(1.2,0.76,-2.55),
+  vec3(0.3,2.12,-2.96),
+  vec3(-1.22,0.98,-3.05), vec3(-1.9,1.58,-3.05), vec3(-1.95,0.95,-3.05), vec3(-0.5,0.95,-3.05), vec3(-1.95,2.2,-3.05), vec3(-2.0,0.92,-3.05),
+  vec3(-3.0,0.0,-1.0), vec3(-3.0,0.0,-1.1), vec3(-2.97,0.32,-0.98), vec3(-3.0,0.26,-0.35), vec3(-2.85,0.52,-0.95),
+  vec3(-3.0,1.5,-0.6), vec3(-2.88,1.54,0.42),
+  vec3(-2.98,1.54,-0.5), vec3(-2.98,1.54,-0.45), vec3(-2.98,1.54,-0.385), vec3(-2.98,1.54,-0.335),
+  vec3(-1.4,0.0,-1.9),
+  vec3(1.25,0.0,-2.15), vec3(1.47,0.04,-1.93), vec3(1.22,0.44,-2.15), vec3(1.22,0.52,-1.62),
+  vec3(-2.35,0.85,-2.99), vec3(-2.45,2.42,-2.97), vec3(-0.38,0.85,-2.99),
+  vec3(2.15,0.76,-2.62)
+);
+const vec3 BMAX[NB] = vec3[NB](
+  vec3(2.6,0.76,-2.3), vec3(0.51,0.72,-2.89), vec3(2.55,0.72,-2.89), vec3(0.51,0.72,-2.35), vec3(2.55,0.72,-2.35),
+  vec3(1.65,0.775,-2.68), vec3(1.53,1.05,-2.80), vec3(2.05,1.62,-2.77), vec3(2.02,1.59,-2.76), vec3(1.8,0.78,-2.4),
+  vec3(2.7,2.15,-2.93),
+  vec3(-1.18,2.2,-2.97), vec3(-0.5,1.62,-2.97), vec3(-1.9,2.25,-2.95), vec3(-0.45,2.25,-2.95), vec3(-0.45,2.25,-2.95), vec3(-0.4,0.98,-2.84),
+  vec3(-1.55,0.32,1.1), vec3(-1.55,0.95,-1.0), vec3(-1.58,0.52,1.08), vec3(-1.53,0.6,1.13), vec3(-1.72,0.67,-0.58),
+  vec3(-2.72,1.54,0.9), vec3(-2.76,1.6,0.54),
+  vec3(-2.77,1.83,-0.455), vec3(-2.79,1.79,-0.39), vec3(-2.76,1.86,-0.34), vec3(-2.8,1.76,-0.27),
+  vec3(1.0,0.012,0.7),
+  vec3(1.75,0.04,-1.65), vec3(1.53,0.44,-1.87), vec3(1.78,0.52,-1.62), vec3(1.78,1.05,-1.55),
+  vec3(-2.02,2.42,-2.86), vec3(-0.2,2.45,-2.93), vec3(-0.15,2.42,-2.88),
+  vec3(2.27,0.87,-2.5)
+);
+const int BMAT[NB] = int[NB](
+  M_DESK, M_DESK, M_DESK, M_DESK, M_DESK,
+  M_METAL, M_METAL, M_METAL, M_SCREEN, M_KEYB,
+  M_NEON,
+  M_FRAME, M_FRAME, M_FRAME, M_FRAME, M_FRAME, M_FRAME,
+  M_BED, M_BED, M_SHEET, M_DUVET, M_PILLOW,
+  M_SHELF, M_METAL,
+  M_BOOK, M_BOOK, M_BOOK, M_BOOK,
+  M_RUG,
+  M_CHAIR, M_METAL, M_CHAIR, M_CHAIR,
+  M_CURTAIN, M_METAL, M_CURTAIN,
+  M_PILLOW
+);
+
+// ---------- random ----------
+uint seed;
+uint pcg(uint v){ uint s = v*747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
+float rnd(){ seed = pcg(seed); return float(seed) * (1.0/4294967296.0); }
+float hash11(float p){ p = fract(p*0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
+float hash12(vec2 p){ vec3 p3 = fract(vec3(p.xyx)*0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y)*p3.z); }
+
+void basis(vec3 n, out vec3 t, out vec3 b){
+  float s = n.z >= 0.0 ? 1.0 : -1.0;
+  float a = -1.0/(s + n.z);
+  float c = n.x*n.y*a;
+  t = vec3(1.0 + s*n.x*n.x*a, s*c, -s*n.x);
+  b = vec3(c, s + n.y*n.y*a, -n.y);
+}
+vec3 cosHemi(vec3 n){
+  float u = rnd(), v = rnd(), r = sqrt(u), ph = 6.2831853*v;
+  vec3 t, b; basis(n, t, b);
+  return normalize(t*(r*cos(ph)) + b*(r*sin(ph)) + n*sqrt(max(0.0, 1.0-u)));
+}
+vec3 cone(vec3 d, float cmax){
+  float ct = mix(1.0, cmax, rnd());
+  float st = sqrt(max(0.0, 1.0-ct*ct)), ph = 6.2831853*rnd();
+  vec3 t, b; basis(d, t, b);
+  return normalize(t*(st*cos(ph)) + b*(st*sin(ph)) + d*ct);
+}
+vec3 rsph(){ float z = 2.0*rnd()-1.0, a = 6.2831853*rnd(), r = sqrt(max(0.0, 1.0-z*z)); return vec3(r*cos(a), r*sin(a), z); }
+
+// ---------- geometry ----------
+struct Hit { float t; vec3 n; int m; int i; };
+
+bool sph(vec3 ro, vec3 rd, vec4 s, float tmax, out float t){
+  vec3 oc = ro - s.xyz;
+  float b = dot(oc, rd), c = dot(oc, oc) - s.w*s.w, h = b*b - c;
+  t = 0.0;
+  if (h < 0.0) return false;
+  t = -b - sqrt(h);
+  return t > 1e-4 && t < tmax;
+}
+
+Hit trace(vec3 ro, vec3 rd){
+  Hit h;
+  vec3 iv = 1.0/rd;
+  vec3 tf = max((RMIN-ro)*iv, (RMAX-ro)*iv);
+  float t = min(min(tf.x, tf.y), tf.z);
+  h.t = t; h.i = -1;
+  if (t == tf.x) { h.n = vec3(-sign(rd.x), 0.0, 0.0); h.m = M_WALL; }
+  else if (t == tf.y) { h.n = vec3(0.0, -sign(rd.y), 0.0); h.m = rd.y < 0.0 ? M_FLOOR : M_CEIL; }
+  else {
+    h.n = vec3(0.0, 0.0, -sign(rd.z)); h.m = M_WALL;
+    vec3 p = ro + rd*t;
+    if (rd.z < 0.0 && p.x > WIN.x && p.x < WIN.z && p.y > WIN.y && p.y < WIN.w) h.m = M_WINDOW;
+  }
+  for (int k = 0; k < NB; k++){
+    vec3 a = (BMIN[k]-ro)*iv, b = (BMAX[k]-ro)*iv;
+    vec3 tn = min(a, b), tx = max(a, b);
+    float t0 = max(max(tn.x, tn.y), tn.z), t1 = min(min(tx.x, tx.y), tx.z);
+    if (t0 < t1 && t0 > 1e-4 && t0 < h.t){
+      h.t = t0;
+      h.n = -sign(rd) * step(tn.yzx, tn) * step(tn.zxy, tn);
+      h.m = BMAT[k]; h.i = k;
+    }
+  }
+  float ts;
+  if (sph(ro, rd, BALL, h.t, ts)) { h.t = ts; h.n = (ro + rd*ts - BALL.xyz)/BALL.w; h.m = M_CHROME; h.i = -2; }
+  if (sph(ro, rd, LAMP, h.t, ts)) { h.t = ts; h.n = (ro + rd*ts - LAMP.xyz)/LAMP.w; h.m = M_LAMP; h.i = -3; }
+  return h;
+}
+
+// ---------- sky seen through the window ----------
+vec3 sky(vec3 d, bool moon){
+  float az = atan(d.x, -d.z);
+  vec3 c = mix(vec3(0.06,0.07,0.14), vec3(0.012,0.016,0.045), smoothstep(-0.05, 0.5, d.y));
+  float cm = dot(d, MOON);
+  c += vec3(0.25,0.3,0.45) * pow(max(cm, 0.0), 60.0) * 0.6;
+  vec2 sg = vec2(az*120.0, d.y*120.0);
+  float hs = hash12(floor(sg));
+  if (hs > 0.992 && d.y > 0.05) c += vec3(0.9,0.9,1.0) * smoothstep(0.35, 0.0, length(fract(sg)-0.5)) * 2.0 * (hs-0.992)/0.008;
+  float bx = floor(az*22.0);
+  float bh = 0.015 + 0.11*hash11(bx*3.7)*hash11(bx + 1.3);
+  if (d.y < bh){
+    c = vec3(0.008,0.009,0.014);
+    vec2 wg = vec2(az*260.0, d.y*320.0), wf = fract(wg);
+    if (hash12(floor(wg) + bx*7.0) > 0.86 && wf.x > 0.25 && wf.x < 0.75 && wf.y > 0.3 && wf.y < 0.75) c = vec3(1.0,0.72,0.38)*0.9;
+  }
+  if (moon && cm > MOONCOS) c += MOONE / (2.0*PI*(1.0 - MOONCOS));
+  return c;
+}
+
+// ---------- monitor content ----------
+vec3 screen(vec3 p){
+  vec2 uv = vec2((p.x-0.98)/1.04, (p.y-1.03)/0.56);
+  vec3 bg = vec3(0.035,0.045,0.08), e = bg;
+  float ry = (1.0-uv.y)*24.0, row = floor(ry), fy = fract(ry);
+  if (uv.y > 0.94) e = vec3(0.07,0.08,0.13);
+  else if (uv.x > 0.2){
+    float ind = floor(hash11(row*1.7 + 0.3)*4.0)*0.035;
+    float len = 0.1 + 0.5*hash11(row*3.1 + 1.0);
+    float x = uv.x - 0.22 - ind;
+    if (x > 0.0 && x < len && fy > 0.3 && fy < 0.72 && hash11(row*5.7) > 0.2){
+      float w = floor(x*36.0), hh = hash12(vec2(w, row));
+      e = hh < 0.3 ? vec3(1.0,0.4,0.72) : hh < 0.6 ? vec3(0.4,0.78,1.0) : vec3(0.8,0.84,0.92);
+      if (fract(x*36.0) > 0.85) e = bg;
+    }
+  } else {
+    e = vec3(0.05,0.06,0.1);
+    if (fy > 0.35 && fy < 0.65 && uv.x > 0.03 && uv.x < 0.07 + 0.1*hash11(row + 7.0)) e = vec3(0.35,0.38,0.48);
+  }
+  return e*2.4;
+}
+
+// ---------- materials ----------
+void mat(int m, int i, vec3 p, vec3 n, out vec3 a, out vec3 e, out float ks, out float rg){
+  a = vec3(0.5); e = vec3(0.0); ks = 0.0; rg = 0.0;
+  if (m == M_WALL) a = vec3(0.46,0.47,0.53);
+  else if (m == M_CEIL) a = vec3(0.56);
+  else if (m == M_FLOOR){
+    float u = p.x/0.18, id = floor(u), fu = fract(u);
+    float v = (p.z + hash11(id)*3.0)/1.3, sg = floor(v), fv = fract(v);
+    float h = hash12(vec2(id, sg));
+    float gr = 0.85 + 0.15*sin(p.z*38.0 + h*40.0 + sin(p.x*17.0 + h*6.0)*2.5);
+    float edge = smoothstep(0.0,0.025,fu)*smoothstep(1.0,0.975,fu)*smoothstep(0.0,0.01,fv)*smoothstep(1.0,0.99,fv);
+    a = vec3(0.31,0.19,0.11)*(0.7 + 0.55*h)*gr*(0.55 + 0.45*edge); ks = 0.14; rg = 0.12;
+  }
+  else if (m == M_DESK){ a = vec3(0.30,0.18,0.10)*(0.85 + 0.15*sin(p.x*55.0 + sin(p.z*11.0 + p.y*7.0)*3.0)); ks = 0.1; rg = 0.08; }
+  else if (m == M_METAL){ a = vec3(0.05,0.05,0.06); ks = 0.3; rg = 0.15; }
+  else if (m == M_SCREEN){ a = vec3(0.02); if (n.z > 0.5) e = screen(p); }
+  else if (m == M_NEON) e = NEONLE;
+  else if (m == M_LAMP) e = LAMPLE;
+  else if (m == M_CHROME){ a = vec3(0.92,0.92,0.95); ks = 1.0; }
+  else if (m == M_RUG){
+    vec2 uv = (p.xz - vec2(-1.4,-1.9))/vec2(2.4,2.6);
+    vec2 c = abs(uv - 0.5); float d = 0.5 - max(c.x, c.y);
+    vec3 col = vec3(0.40,0.11,0.09);
+    if (d < 0.035) col = vec3(0.68,0.6,0.48);
+    else if (d < 0.06) col = vec3(0.10,0.09,0.16);
+    else { float k = fract((c.x + c.y)*7.0); if (k < 0.14) col = vec3(0.72,0.6,0.44); else if (k > 0.5 && k < 0.58) col = vec3(0.08,0.22,0.27); }
+    a = col*(0.85 + 0.3*hash12(floor(p.xz*300.0)));
+  }
+  else if (m == M_BED){ a = vec3(0.24,0.15,0.09); ks = 0.06; rg = 0.15; }
+  else if (m == M_SHEET) a = vec3(0.72,0.72,0.7);
+  else if (m == M_PILLOW) a = vec3(0.8,0.79,0.76);
+  else if (m == M_FRAME){ a = vec3(0.82,0.82,0.8); ks = 0.05; rg = 0.1; }
+  else if (m == M_SHELF) a = vec3(0.5,0.35,0.21);
+  else if (m == M_KEYB){ a = vec3(0.07); ks = 0.1; rg = 0.2; }
+  else if (m == M_DUVET) a = mix(vec3(0.20,0.27,0.40), vec3(0.24,0.31,0.45), step(0.5, fract(p.z*5.0)));
+  else if (m == M_BOOK){ float h = hash11(float(i)*7.13); a = 0.45*(0.55 + 0.45*cos(6.2831*(h + vec3(0.0,0.33,0.67)))); }
+  else if (m == M_CHAIR) a = vec3(0.07,0.07,0.08);
+  else if (m == M_CURTAIN) a = vec3(0.30,0.26,0.38)*(0.85 + 0.15*sin(p.x*70.0));
+}
+
+// ---------- direct light: moon, lamp, neon ----------
+vec3 direct(vec3 p, vec3 n){
+  vec3 L = vec3(0.0);
+  vec3 w = cone(MOON, MOONCOS);
+  float c = dot(n, w);
+  if (c > 0.0 && trace(p, w).m == M_WINDOW) L += MOONE*c/PI;
+
+  vec3 d = LAMP.xyz - p; float d2 = dot(d, d);
+  float cm = sqrt(max(0.0, 1.0 - LAMP.w*LAMP.w/d2));
+  w = cone(d*inversesqrt(d2), cm);
+  c = dot(n, w);
+  if (c > 0.0 && trace(p, w).m == M_LAMP) L += LAMPLE*c*2.0*(1.0 - cm);
+
+  float f = floor(rnd()*4.0);
+  float u = rnd(), v = rnd();
+  float x = mix(NMIN.x, NMAX.x, u);
+  vec3 q, fn;
+  if (f < 1.0)      { q = vec3(x, mix(NMIN.y,NMAX.y,v), NMAX.z); fn = vec3(0.0,0.0,1.0); }
+  else if (f < 2.0) { q = vec3(x, mix(NMIN.y,NMAX.y,v), NMIN.z); fn = vec3(0.0,0.0,-1.0); }
+  else if (f < 3.0) { q = vec3(x, NMAX.y, mix(NMIN.z,NMAX.z,v)); fn = vec3(0.0,1.0,0.0); }
+  else              { q = vec3(x, NMIN.y, mix(NMIN.z,NMAX.z,v)); fn = vec3(0.0,-1.0,0.0); }
+  d = q - p; d2 = dot(d, d); w = d*inversesqrt(d2);
+  c = dot(n, w); float cl = -dot(w, fn);
+  if (c > 0.0 && cl > 0.0){
+    Hit s = trace(p, w);
+    if (s.m == M_NEON && dot(s.n, fn) > 0.5) L += NEONLE*c*cl*NEONA/(d2*PI);
+  }
+  return L;
+}
+
+// ---------- path tracing ----------
+vec3 radiance(vec3 ro, vec3 rd){
+  vec3 L = vec3(0.0), T = vec3(1.0);
+  bool spec = true;
+  for (int k = 0; k < 6; k++){
+    Hit h = trace(ro, rd);
+    float lim = k == 0 ? 1e4 : 6.0;
+    if (h.m == M_WINDOW){ L += min(T*sky(rd, spec), vec3(lim)); break; }
+    vec3 p = ro + rd*h.t, n = h.n, a, e; float ks, rg;
+    mat(h.m, h.i, p, n, a, e, ks, rg);
+    if (e.x + e.y + e.z > 0.0){
+      if (spec || (h.m != M_NEON && h.m != M_LAMP)) L += min(T*e, vec3(lim));
+      break;
+    }
+    vec3 po = p + n*1e-3;
+    if (rnd() < ks){
+      vec3 r = reflect(rd, n);
+      if (rg > 0.0){ vec3 r2 = normalize(r + rg*rsph()); if (dot(r2, n) > 0.0) r = r2; }
+      if (h.m == M_CHROME) T *= a;
+      rd = r; spec = true;
+    } else {
+      L += min(T*a*direct(po, n), vec3(k == 0 ? 25.0 : 6.0));
+      rd = cosHemi(n); T *= a; spec = false;
+    }
+    ro = po;
+    if (k > 1){ float q = min(0.95, max(T.r, max(T.g, T.b))); if (rnd() > q) break; T /= q; }
+  }
+  return L;
+}
+
+void main(){
+  ivec2 px = ivec2(gl_FragCoord.xy);
+  seed = pcg(uint(px.x) + pcg(uint(px.y) + pcg(uint(uSeed))));
+  vec2 jit = vec2(rnd(), rnd());
+  vec2 uv = (gl_FragCoord.xy - 0.5 + jit - 0.5*uRes)/uRes.y*2.0;
+  vec3 rd = normalize(uF + uv.x*uTan*uR + uv.y*uTan*uU);
+  vec3 col = radiance(uPos, rd);
+  if (any(isnan(col)) || any(isinf(col))) col = vec3(0.0);
+  vec3 prev = texelFetch(uPrev, px, 0).rgb;
+  o = vec4(mix(prev, col, 1.0/float(uFrame + 1)), 1.0);
+}
+</script>
+
+<script type="x-shader/x-fragment" id="disp">
+#version 300 es
+precision highp float;
+uniform sampler2D uAcc;
+uniform float uExp;
+uniform vec2 uRes;
+out vec4 o;
+vec3 aces(vec3 x){ return clamp((x*(2.51*x + 0.03))/(x*(2.43*x + 0.59) + 0.14), 0.0, 1.0); }
+void main(){
+  vec3 c = texelFetch(uAcc, ivec2(gl_FragCoord.xy), 0).rgb*uExp;
+  vec2 uv = gl_FragCoord.xy/uRes - 0.5;
+  c *= 1.0 - 0.5*dot(uv, uv);
+  c = pow(aces(c), vec3(1.0/2.2));
+  float n = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898,78.233)))*43758.5453);
+  o = vec4(c + (n - 0.5)/255.0, 1.0);
+}
+</script>
+
+<script>
+(() => {
+  const cv = document.getElementById('c');
+  const hud = document.getElementById('hud');
+  function fail(msg){ hud.textContent = msg; hud.style.opacity = 1; throw new Error(msg); }
+
+  const gl = cv.getContext('webgl2', { antialias:false, depth:false, stencil:false, alpha:false, preserveDrawingBuffer:false });
+  if (!gl) fail('WebGL2 is not available in this browser.');
+
+  let IF = gl.RGBA32F, TY = gl.FLOAT;
+  if (!gl.getExtension('EXT_color_buffer_float')) {
+    if (gl.getExtension('EXT_color_buffer_half_float')) { IF = gl.RGBA16F; TY = gl.HALF_FLOAT; }
+    else fail('This GPU/browser cannot render to float textures.');
+  }
+
+  const src = id => document.getElementById(id).textContent.trim();
+  function shader(type, s){
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, s); gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) fail(gl.getShaderInfoLog(sh));
+    return sh;
+  }
+  function program(fsId){
+    const p = gl.createProgram();
+    gl.attachShader(p, shader(gl.VERTEX_SHADER, src('vs')));
+    gl.attachShader(p, shader(gl.FRAGMENT_SHADER, src(fsId)));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) fail(gl.getProgramInfoLog(p));
+    return p;
+  }
+  function locs(p, names){ const o = {}; names.forEach(n => o[n] = gl.getUniformLocation(p, n)); return o; }
+
+  hud.textContent = 'compiling path tracer…';
+  const pt = program('pt');
+  const disp = program('disp');
+  const PU = locs(pt, ['uPrev','uRes','uFrame','uSeed','uPos','uR','uU','uF','uTan']);
+  const DU = locs(disp, ['uAcc','uExp','uRes']);
+  gl.bindVertexArray(gl.createVertexArray());
+
+  let W = 0, H = 0, targets = [], cur = 0, dirty = true;
+  let QUALITY = 1.0e6;          // max pixels traced per frame
+
+  function makeTarget(){
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, IF, W, H, 0, gl.RGBA, TY, null);
+    const f = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    return { t, f, ok };
+  }
+
+  function resize(){
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const w = innerWidth*dpr, h = innerHeight*dpr;
+    const s = Math.min(1, Math.sqrt(QUALITY/(w*h)));
+    W = Math.max(2, Math.round(w*s)); H = Math.max(2, Math.round(h*s));
+    cv.width = W; cv.height = H;
+    targets.forEach(o => { gl.deleteTexture(o.t); gl.deleteFramebuffer(o.f); });
+    targets = [makeTarget(), makeTarget()];
+    if (!targets[0].ok) {
+      if (IF === gl.RGBA32F) { IF = gl.RGBA16F; TY = gl.HALF_FLOAT; return resize(); }
+      fail('Float framebuffers are not supported.');
+    }
+    targets.forEach(o => { gl.bindFramebuffer(gl.FRAMEBUFFER, o.f); gl.clearColor(0,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT); });
+    dirty = true;
+  }
+  addEventListener('resize', resize);
+  resize();
+
+  // camera
+  const pos = [0.6, 1.5, 2.65];
+  let yaw = 0.3, pitch = -0.12, fov = 62, exposure = 1.5;
+  let dragging = false, lx = 0, ly = 0;
+
+  cv.addEventListener('pointerdown', e => {
+    dragging = true; lx = e.clientX; ly = e.clientY;
+    cv.setPointerCapture(e.pointerId); cv.classList.add('drag');
+  });
+  cv.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    const k = 0.0045*(fov/62);
+    yaw += (e.clientX - lx)*k;
+    pitch = Math.max(-1.45, Math.min(1.45, pitch + (e.clientY - ly)*k));
+    lx = e.clientX; ly = e.clientY; dirty = true;
+  });
+  const endDrag = () => { dragging = false; cv.classList.remove('drag'); };
+  cv.addEventListener('pointerup', endDrag);
+  cv.addEventListener('pointercancel', endDrag);
+  cv.addEventListener('wheel', e => {
+    e.preventDefault();
+    fov = Math.max(25, Math.min(100, fov + e.deltaY*0.03));
+    dirty = true;
+  }, { passive:false });
+  addEventListener('keydown', e => {
+    if (e.key === '+' || e.key === '=') exposure *= 1.15;
+    if (e.key === '-' || e.key === '_') exposure /= 1.15;
+  });
+
+  const MAX_SPP = 8192;
+  let spp = 0, seedCounter = 1, last = performance.now(), slow = 0, hudTick = 0;
+
+  function frame(now){
+    requestAnimationFrame(frame);
+    const dt = now - last; last = now;
+    if (dt > 70) slow++; else slow = Math.max(0, slow - 1);
+    if (slow > 10 && QUALITY > 1.5e5) { QUALITY *= 0.6; slow = 0; resize(); }
+
+    if (dirty) { spp = 0; dirty = false; }
+
+    if (spp < MAX_SPP) {
+      const cp = Math.cos(pitch), sp = Math.sin(pitch), cy = Math.cos(yaw), sy = Math.sin(yaw);
+      const F = [-sy*cp, sp, -cy*cp];
+      const R = [cy, 0, -sy];
+      const U = [R[1]*F[2]-R[2]*F[1], R[2]*F[0]-R[0]*F[2], R[0]*F[1]-R[1]*F[0]];
+      const srcT = targets[cur], dst = targets[cur ^ 1];
+      gl.bindFramebuffer(gl.FRAMEBUFFER, dst.f);
+      gl.viewport(0, 0, W, H);
+      gl.useProgram(pt);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, srcT.t);
+      gl.uniform1i(PU.uPrev, 0);
+      gl.uniform2f(PU.uRes, W, H);
+      gl.uniform1i(PU.uFrame, spp);
+      gl.uniform1i(PU.uSeed, seedCounter++ & 0x7fffffff);
+      gl.uniform3fv(PU.uPos, pos);
+      gl.uniform3fv(PU.uR, R);
+      gl.uniform3fv(PU.uU, U);
+      gl.uniform3fv(PU.uF, F);
+      gl.uniform1f(PU.uTan, Math.tan(fov*Math.PI/360));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      cur ^= 1; spp++;
+    }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, W, H);
+    gl.useProgram(disp);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, targets[cur].t);
+    gl.uniform1i(DU.uAcc, 0);
+    gl.uniform1f(DU.uExp, exposure);
+    gl.uniform2f(DU.uRes, W, H);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    if ((hudTick++ & 7) === 0) {
+      hud.textContent = `${spp}${spp >= MAX_SPP ? ' (done)' : ''} samples/px  ·  ${W}×${H}\n` +
+                        `drag to look · scroll to zoom · +/− exposure · hold still to clean up`;
+    }
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
